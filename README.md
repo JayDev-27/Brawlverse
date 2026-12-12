@@ -37,7 +37,7 @@
 
 ## Quick start
 
-Use Node.js 22.12+ and npm. Run these commands from a terminal.
+Use Node.js 24 and npm. Run these commands from a terminal.
 
 ```bash
 git clone https://github.com/JayDev-27/Brawlverse.git
@@ -94,7 +94,7 @@ Run `npm run quality` from the repository root after installing both dependency 
 | `npm run lint` | ESLint checks the game, site, room service and tools. Warnings fail the run. |
 | `npm run check` | JavaScript syntax, local links, static assets and README image descriptions |
 | `npm test` | Combat, powers, CPUs, rollback, camera and stage rendering |
-| `npm --prefix server test` | Room admission, signalling and packet relay |
+| `npm --prefix server test` | Room admission, signalling and packet relay against a temporary local Worker |
 | `npm run build` | Production bundles for the site and game in `dist/` |
 
 ### Browser performance checks
