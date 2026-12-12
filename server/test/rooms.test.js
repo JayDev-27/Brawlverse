@@ -1,8 +1,22 @@
-// Runs against a local `npm run dev` (wrangler dev on :8787), or ROOMS_URL.
-import { test } from 'node:test';
+import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const BASE = process.env.ROOMS_URL || 'ws://127.0.0.1:8787';
+// Each test run owns a local Worker, independent of any developer session.
+let BASE = process.env.ROOMS_URL;
+let worker;
+before(async () => {
+  if (BASE) return;
+  const { unstable_dev } = await import('wrangler');
+  worker = await unstable_dev('src/index.js', {
+    local: true,
+    port: 0,
+    persist: false,
+    experimental: { disableExperimentalWarning: true, watch: false },
+  });
+  BASE = `ws://${worker.address}:${worker.port}`;
+});
+after(async () => { await worker?.stop(); });
+
 const ORIGIN = 'http://localhost:5179';
 
 function open(code, origin = ORIGIN) {

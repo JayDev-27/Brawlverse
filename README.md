@@ -1,6 +1,11 @@
 <div align="center">
 
+<a href="https://brawlverse.vercel.app"><img src="assets/logo.svg" width="88" alt="Brawlverse logo" /></a>
+
 # Brawlverse
+
+[![CI](https://github.com/JayDev-27/Brawlverse/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/JayDev-27/Brawlverse/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/JayDev-27/Brawlverse/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/JayDev-27/Brawlverse/actions/workflows/codeql.yml)
 
 **Pick a fighter, grab the gold orb and launch your rival off the stage.**
 
@@ -32,7 +37,7 @@
 
 ## Quick start
 
-Use Node.js 22.12+ and npm. Run these commands from a terminal.
+Use Node.js 24 and npm. Run these commands from a terminal.
 
 ```bash
 git clone https://github.com/JayDev-27/Brawlverse.git
@@ -82,14 +87,14 @@ Press Escape to pause local matches, adjust the music or remap controls. Online 
 
 ## Code quality
 
-Run `npm run quality` from the repository root after installing both dependency sets. The same checks run on pull requests and pushes to main. CodeQL runs separately.
+Run `npm run quality` from the repository root after installing both dependency sets. CI and CodeQL are configured for every push and for opened, reopened or updated pull requests. You can also start either workflow from the Actions tab. The CI job summary includes bundle sizes.
 
 | Command | What it checks |
 | --- | --- |
 | `npm run lint` | ESLint checks the game, site, room service and tools. Warnings fail the run. |
 | `npm run check` | JavaScript syntax, local links, static assets and README image descriptions |
 | `npm test` | Combat, powers, CPUs, rollback, camera and stage rendering |
-| `npm --prefix server test` | Room admission, signalling and packet relay |
+| `npm --prefix server test` | Room admission, signalling and packet relay against a temporary local Worker |
 | `npm run build` | Production bundles for the site and game in `dist/` |
 
 ### Browser performance checks

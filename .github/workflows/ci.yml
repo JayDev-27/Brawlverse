@@ -3,14 +3,10 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
-
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   build:
@@ -20,17 +16,20 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            server/package-lock.json
       - run: npm ci
       - run: npm ci --prefix server
       - name: ESLint
         run: npm run lint
       - name: Room server tests
         run: npm --prefix server test
-      - name: Syntax check
+      - name: Syntax and local assets
         run: npm run check
-      - name: Simulation tests
+      - name: Game and network tests
         run: npm test
       - name: Production build
         run: npm run build
@@ -41,59 +40,3 @@ jobs:
           du -h dist/assets/* | sort -h >> "$GITHUB_STEP_SUMMARY"
           du -sh dist >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-
-  report:
-    name: build report
-    needs: build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      pull-requests: write
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npm run build
-      - name: Write the build report
-        run: |
-          total=0
-          {
-            echo "# Build report"
-            echo
-            echo "Sizes of the production bundle, written by CI after every build."
-            echo
-            echo "| File | Size |"
-            echo "| :--- | ---: |"
-            for f in dist/index.html dist/assets/*; do
-              size=$(stat -c %s "$f")
-              total=$((total + size))
-              printf '| `%s` | %s |\n' "$(basename "$f")" "$(awk -v b="$size" 'BEGIN { printf "%.1f KB", b / 1024 }')"
-            done
-            echo
-            echo "Total: $(awk -v b="$total" 'BEGIN { printf "%.1f KB", b / 1024 }')"
-          } > .github/build-report.md
-      # main only accepts pull requests, so the bot commits to its own branch and
-      # opens (or refreshes) a PR; merging it lands the commit on main under its name.
-      - name: Open or update the report PR
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add .github/build-report.md
-          if git diff --staged --quiet; then
-            echo "The bundle has not changed since the last report."
-            exit 0
-          fi
-          git switch -c ci/build-report
-          git commit -m 'ci: record the build report'
-          git push --force origin ci/build-report
-          if [ -z "$(gh pr list --head ci/build-report --state open --json number --jq '.[0].number')" ]; then
-            gh pr create --base main --head ci/build-report \
-              --title 'ci: record the build report' \
-              --body 'Bundle sizes from the latest build on main, written by CI. Merge to keep `.github/build-report.md` current.'
-          fi
