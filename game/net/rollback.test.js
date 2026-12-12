@@ -17,7 +17,7 @@ function bot(seed) {
   let hold = 0;
   return () => {
     if (hold-- <= 0) {
-      cur = (r() * 256) | 0;
+      cur = (r() * 512) | 0;
       hold = (r() * 12) | 0;
     }
     return cur;
@@ -120,7 +120,7 @@ test('a desync is detected', () => {
 });
 
 test('packets round-trip and reject garbage', () => {
-  const m = { type: MSG.INPUT, player: 1, start: 123456, ack: -1, frame: 123460, adv: -3, bits: [0, 5, 255] };
+  const m = { type: MSG.INPUT, player: 1, start: 123456, ack: -1, frame: 123460, adv: -3, bits: [0, 5, 255, 256, 511] };
   assert.deepEqual(decode(encode(m)), m);
   const h = { type: MSG.HASH, frame: 600, hash: 0xdeadbeef };
   assert.deepEqual(decode(encode(h)), h);

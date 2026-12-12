@@ -66,7 +66,7 @@ export const CLIP_WINDOWS = {
     ftilt: [0.21, 2.4, 2.8],
     utilt: [0.2, 0.58, 0.98],
     dtilt: [0.06, 0.7, 1.1],
-    fsmash: [0.03, 1.27, 1.67],
+    fsmash: [1.08, 1.56, 1.82],
     usmash: [0.0, 0.87, 1.27],
     dsmash: [0.3, 1.1, 1.47],
     nair: [0.51, 0.67, 1.07],
@@ -82,7 +82,7 @@ export const CLIP_WINDOWS = {
     dtilt: [0.7, 0.87, 1.27],
     fsmash: [0.71, 1.18, 1.58],
     usmash: [0.21, 0.47, 0.87],
-    dsmash: [0.0, 0.7, 1.5],
+    dsmash: [0.25, 1.61, 2.89],
     nair: [0.35, 1.8, 1.87],
     fair: [0.0, 0.67, 1.07],
     bair: [0.03, 0.8, 1.2],
@@ -119,6 +119,13 @@ export function resolveClip(name, has) {
 }
 
 // the wanted clip, how to play it (loop or once) and the sim-time to sample
+// [clip, start, contact, end] for each part of the choreography.
+const sequences = [
+  [['ftilt',14,27,38],['fsmash',38,53,83]],
+  [['fsmash',0,21,28],['dsmash',28,34,41],['usmash',41,48,75]],
+  [['dsmash',0,29,40],['usmash',40,51,91]],
+  [['nair',0,25,33],['utilt',33,39,47],['uair',47,55,88]],
+];
 export function pick(f) {
   const t = f.af / FPS;
   switch (f.action) {
@@ -138,7 +145,15 @@ export function pick(f) {
     case ACT.ATTACK: {
       const id = MOVE_IDS[f.move];
       const m = FIGHTERS[f.char].moves[id];
-      return { name: id, attack: m, af: f.af };
+      if (id === 'power' && f.empowered) {
+        // Let Kael face the lens before winding his shoulder into the beam.
+        if (f.char === 0 && f.af < 14) return {name:'Idle',loop:true,t:f.af/FPS};
+        const parts = sequences[f.char];
+        const [name,start,contact,end] = parts.find(part=>f.af<part[3]) ?? parts.at(-1);
+        return {name,af:f.af-start,attack:{total:end-start,hits:[{f0:contact-start}]}};
+      }
+      if (id === 'power') return {name:FIGHTERS[f.char].power.clip, attack:m, af:f.af};
+      return { name: id === 'rise' ? FIGHTERS[f.char].recovery.clip : id, attack: m, af: f.af };
     }
     case ACT.HITSTUN:
       return { name: f.lastKb > 80 ? 'tumble' : 'hurt', u: Math.min(1, f.af / 20) };
@@ -169,8 +184,12 @@ export function sampleTime(p, duration, win) {
   if (p.attack) {
     const [s, imp, e] = win || [0, duration * 0.4, duration];
     const f0 = p.attack.hits[0].f0;
-    if (p.af <= f0) return s + (p.af / f0) * (imp - s);
-    return Math.min(e, imp + ((p.af - f0) / Math.max(1, p.attack.total - f0)) * (e - imp));
+    if (p.af <= f0) {
+      const t = p.af / Math.max(1, f0);
+      return s + t * (.66 + .34*t) * (imp-s);
+    }
+    const t = Math.min(1,(p.af - f0) / Math.max(1, p.attack.total - f0));
+    return imp + t * (1.54 - .54*t) * (e-imp);
   }
   if (p.u !== undefined) return Math.min(0.999, Math.max(0, p.u)) * duration * (p.span || 1);
   const t = p.t * (p.rate || 1);

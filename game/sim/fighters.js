@@ -13,6 +13,8 @@ const hb = (f0, f1, x, y, r, dmg, ang, bkb, kbg) => ({ f0, f1, x: px(x), y: px(y
 // total = frames until the fighter can act again; landing = landing lag for aerials;
 // charge = the frame a smash attack holds on while the button is held
 export const MOVES = {
+  power: { total: 36, landing: 12, hits: [hb(10, 10, 65, 83, 34, 12, 38, 39, 81)] },
+  rise: { total: 34, landing: 14, hits: [hb(5, 15, 46, 140, 60, 10, 76, 32, 84)] },
   jab: { total: 17, cancel: 11, hits: [hb(3, 4, 52, 82, 30, 3, 50, 16, 24)] },
   ftilt: { total: 29, hits: [hb(7, 9, 72, 76, 34, 9, 36, 30, 82)] },
   utilt: { total: 30, hits: [hb(6, 11, 18, 158, 42, 7, 88, 32, 86)] },
@@ -76,6 +78,8 @@ export const FIGHTERS = [
   {
     ...base,
     name: 'Kael',
+    power: { name: 'Ember Bolt', clip: 'ftilt', cooldown: 180, hint: 'Launch a fireball across the arena.' },
+    recovery: { name: 'Cinder Lift', clip: 'usmash', vx: px(7), vy: px(20) },
     role: 'Bruiser',
     color: '#ff6a2b',
     // slow to start, hits like a falling anvil
@@ -96,6 +100,8 @@ export const FIGHTERS = [
   {
     ...base,
     name: 'Nyx',
+    power: { name: 'Flash Cut', clip: 'fsmash', cooldown: 156, hint: 'Dash through enemies with a sweeping slash.' },
+    recovery: { name: 'Sky Pierce', clip: 'uair', vx: px(10), vy: px(18) },
     role: 'Duelist',
     color: '#39d5ff',
     // the greatsword: longer reach, quicker strikes, a little less weight behind them
@@ -117,6 +123,8 @@ export const FIGHTERS = [
   {
     ...base,
     name: 'Bramm',
+    power: { name: 'Rift Break', clip: 'dsmash', cooldown: 240, hint: 'Erupt crystals on both sides while grounded.' },
+    recovery: { name: 'Fault Line', clip: 'utilt', vx: px(5), vy: px(21) },
     role: 'Heavyweight',
     color: '#4dff9a',
     // the hardest to launch, and every hit is a wrecking ball; pays for it in speed
@@ -141,6 +149,8 @@ export const FIGHTERS = [
   {
     ...base,
     name: 'Zephra',
+    power: { name: 'Cyclone', clip: 'nair', cooldown: 210, hint: 'Pull nearby opponents in, then launch them upward.' },
+    recovery: { name: 'Cyclone Kick', clip: 'uair', vx: px(8), vy: px(21) },
     role: 'Acrobat',
     color: '#c77dff',
     // lives in the air: two extra jumps, fast aerials, light and easy to launch
@@ -164,3 +174,41 @@ export const FIGHTERS = [
     airJump: px(15.5),
   },
 ];
+
+// Power timing is independent of the shared normal-attack speed modifiers.
+FIGHTERS[0].moves.power = MOVES.power;
+FIGHTERS[1].moves.power = {total: 31, landing: 12, hits: [hb(5,15,58,84,66,13,31,41,91)]};
+FIGHTERS[2].moves.power = {total: 54, landing: 18, hits:
+  [0,1,2,3].flatMap(i => [-1,1].map(d => hb(15+3*i,20+3*i,d*(35+i*75),39,53,17,d>0?66:114,51,94)))};
+FIGHTERS[3].moves.power = {total: 43, landing: 10, hits: [hb(22,29,0,76,145,11,84,53,100)]};
+
+// Each beat can connect once. The last beat determines the launch direction.
+const pulse = (frame, boxes, damage, angle, base, growth) =>
+  boxes.map(([x,y,r]) => hb(frame,frame+4,x,y,r,damage,x<0 ? 180-angle : angle,base,growth));
+const ray = Array.from({length:11}, (_,i) => [45+i*67,90,52]);
+const fissure = [-4,-3,-2,-1,0,1,2,3,4].map(i => [i*94,42,65]);
+const ultimates = [
+  {
+    name:'Solar Rupture', color:'#ff8835', total:83, beats:[27,40,53],
+    hint:'Channel three pulses of fire straight across the arena.',
+    hits:[...pulse(27,ray,4,0,6,0),...pulse(40,ray,4,0,6,0),...pulse(53,ray,15,29,63,106)],
+  },
+  {
+    name:'Phantom Divide', color:'#69edff', total:75, beats:[21,34,48],
+    hint:'Dash through your rival, cut back, then strike upward.',
+    hits:[...pulse(21,[[35,84,103]],5,0,3,0),...pulse(34,[[0,84,118]],5,0,3,0),
+      ...pulse(48,[[46,98,132]],14,51,62,108)],
+  },
+  {
+    name:'Jade Cataclysm', color:'#67ffbf', total:91, beats:[29,51],
+    hint:'Stagger nearby foes on both sides, then erupt a ridge of crystals.',
+    hits:[...pulse(29,fissure,7,0,3,0),...pulse(51,fissure.map(([x])=>[x,114,126]),21,76,69,104)],
+  },
+  {
+    name:'Tempest Ascension', color:'#cf95ff', total:88, beats:[25,39,55],
+    hint:'Pull enemies into a rising vortex and launch them vertically.',
+    hits:[...pulse(25,[[0,100,170]],4,90,77,0),...pulse(39,[[0,156,194]],5,90,89,0),
+      ...pulse(55,[[0,195,223]],14,90,68,102)],
+  },
+];
+FIGHTERS.forEach((fighter,i) => fighter.ultimate = ultimates[i]);

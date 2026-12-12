@@ -19,7 +19,7 @@ async function jsFiles(dir) {
   for (const entry of entries) {
     const rel = join(dir, entry.name);
     if (entry.isDirectory()) found.push(...(await jsFiles(rel)));
-    else if (/\.(js|mjs)$/.test(entry.name)) found.push(rel);
+    else if (/\.(js|mjs|cjs)$/.test(entry.name)) found.push(rel);
   }
   return found;
 }
@@ -33,7 +33,7 @@ const check = (file) =>
     });
   });
 
-const files = [...(await jsFiles('src')), ...(await jsFiles('game')), ...(await jsFiles('tools'))].sort();
+const files = [...(await jsFiles('src')), ...(await jsFiles('game')), ...(await jsFiles('tools')), ...(await jsFiles('server/src')), ...(await jsFiles('server/test')), 'eslint.config.js', 'vite.config.js'].sort();
 let failed = 0;
 
 for (const file of files) {

@@ -140,7 +140,6 @@ export function initHero({ canvas, frameCount, frameUrl, poster, lite }) {
   const frames = new Array(frameCount).fill(null);
   let shown = -1;
   let wanted = 0;
-  let dirty = true;
 
   function show(img, idx) {
     // GPU storage is allocated at the first image's size; a different-sized image
@@ -152,7 +151,6 @@ export function initHero({ canvas, frameCount, frameUrl, poster, lite }) {
     uniforms.uImg.value.set(img.naturalWidth, img.naturalHeight);
     shown = idx;
     canvas.dataset.frame = idx;
-    dirty = true;
     canvas.style.opacity = 1;
   }
   function nearest(i) {
@@ -169,7 +167,6 @@ export function initHero({ canvas, frameCount, frameUrl, poster, lite }) {
       img.onload = () => {
         frames[i] = img;
         canvas.dataset.loaded = (+canvas.dataset.loaded || 0) + 1;
-        if (nearest(wanted) === i) dirty = true;
         res();
       };
       img.onerror = res;
@@ -212,7 +209,6 @@ export function initHero({ canvas, frameCount, frameUrl, poster, lite }) {
     if (!w || !h) return;
     renderer.setSize(w, h, false);
     uniforms.uRes.value.set(w, h);
-    dirty = true;
   }
   function tick(now) {
     raf = requestAnimationFrame(tick);
@@ -243,6 +239,7 @@ export function initHero({ canvas, frameCount, frameUrl, poster, lite }) {
       velTarget = Math.min(1, Math.abs(velocity) / 2500);
     },
     setVisible(v) {
+      if (visible === v) return;
       visible = v;
       if (v) last = performance.now();
     },

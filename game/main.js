@@ -1,19 +1,22 @@
+import { snapshot, sampleMotion } from './view/motion.js';
 // /play entry: menus, local and online matches, results.
 // A fixed 60 Hz sim driven by an accumulator, rendered every animation frame.
 //
 // Phases: 'menu' (a screen is up; the chosen stage idles behind it), 'countdown'
 // (3-2-1-GO, the sim is frozen), 'match' (the sim runs), 'results' (frozen, results up).
 
-import './style.css';
+
+import { direct as directShot } from './view/director.js';
 import * as sim from './sim/sim.js';
 import { createState, step, hash, FPS, FIGHTERS, ACT, ACT_NAMES } from './sim/sim.js';
 import { RollbackSession } from './net/rollback.js';
 import { createLoopback } from './net/loopback.js';
 import { joinRoom, newRoomCode, ROOM_CODE } from './net/online.js';
-import { createInput } from './input.js';
+import { createCPU } from './sim/cpu.js';
+import { ACTIONS, keysFor, createInput } from './input.js';
 import { createView } from './view/view.js';
 import { createAudio } from './audio.js';
-import { createScreens } from './ui/screens.js';
+import { createScreens, keyLabel } from './ui/screens.js';
 import { createStats } from './ui/stats.js';
 
 const STEP_MS = 1000 / FPS;
@@ -22,7 +25,24 @@ const TRAINING_STOCKS = 99;
 
 const $ = (s) => document.querySelector(s);
 const canvas = $('#game');
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
+let cinema = !reducedMotion.matches;
+try { if (localStorage.getItem('bv-cinema') === 'off') cinema = false; } catch { /* Storage is optional in private browsing. */ }
+const cinemaBtn = $('#cinema');
+function reflectCinema() {
+  cinemaBtn.textContent = cinema ? 'Zoom on' : 'Zoom off';
+  cinemaBtn.setAttribute('aria-pressed',String(cinema));
+}
+reflectCinema();
+reducedMotion.addEventListener('change', () => {
+  if (reducedMotion.matches) { cinema = false; reflectCinema(); }
+});
+cinemaBtn.onclick = () => {
+  cinema = !cinema;
+  reflectCinema();
+  try { localStorage.setItem('bv-cinema',cinema ? 'on':'off'); } catch { /* Storage is optional in private browsing. */ }
+};
 const audio = createAudio();
 let view;
 try {
@@ -37,6 +57,21 @@ const input = createInput(window);
 const stats = createStats(2);
 const params = new URLSearchParams(location.search);
 
+const qualityBtn = $('#quality');
+const levels=['Auto','Ultra','Fast'];
+function setQuality(level){
+  view.setQuality(level);
+  qualityBtn.textContent='Graphics · '+level;
+  qualityBtn.onclick=()=>{
+    const next=levels[(levels.indexOf(level)+1)%levels.length];
+    setQuality(next);
+    try { localStorage.setItem('bv-quality',next); } catch { /* Storage is optional in private browsing. */ }
+  };
+}
+let quality;
+try { quality=localStorage.getItem('bv-quality'); } catch { /* Storage is optional in private browsing. */ }
+setQuality(levels.includes(quality)?quality:'Auto');
+
 // a link like ?p1=kael&p2=nyx&stage=cinder skips the menus and starts that match
 const byName = (list, v, d) => {
   if (v == null) return d;
@@ -48,7 +83,7 @@ const setup = {
   chars: [byName(FIGHTERS, params.get('p1'), 0), byName(FIGHTERS, params.get('p2'), 1)],
   stage: byName(sim.STAGES, params.get('stage'), 1),
 };
-const direct = params.has('p1') || params.has('p2') || params.has('stage');
+const direct = params.has('cpu') || params.has('p1') || params.has('p2') || params.has('stage');
 
 // ?net=sim runs each player as its own rollback peer over a fake network (lag, jitter,
 // loss from the URL) and shows P1's side: online play, felt on one machine.
@@ -62,10 +97,11 @@ function createDriver() {
   const opts = { ...setup, ...(mode === 'training' ? { stocks: TRAINING_STOCKS } : {}) };
   if (!NETSIM) {
     const s = createState(opts);
+    const cpu = mode === 'cpu' ? createCPU(opts.level, 1, Math.random() * 2**32) : null;
     return {
       state: s,
       // the training dummy never presses anything
-      tick: (inp) => step(s, mode === 'training' ? [inp[0] | inp[1], 0] : inp),
+      tick: (inp) => step(s, cpu ? [inp[0] | inp[1], cpu(s)] : mode === 'training' ? [inp[0] | inp[1], 0] : inp),
       info: () => '',
     };
   }
@@ -100,6 +136,7 @@ let phase = 'menu';
 let driver = createDriver();
 let state = driver.state;
 let paused = false;
+let previousPose = null;
 let acc = 0;
 let last = performance.now();
 
@@ -108,6 +145,8 @@ const cards = [...document.querySelectorAll('.card')].map((el) => ({
   el,
   pct: el.querySelector('.card__pct b'),
   stocks: el.querySelector('.card__stocks'),
+  meter: el.querySelector('.power-meter'),
+  power: el.querySelector('.power-name'),
   shown: -1,
   lives: -1,
   char: -1,
@@ -122,20 +161,38 @@ const pctColor = (d) => {
 function resetHud() {
   cards.forEach((c, i) => {
     c.shown = -1;
+    c.el.querySelector('.card__tag').textContent = i === 1 && mode === 'cpu' ? 'CPU' : 'P' + (i+1);
     c.lives = -1;
     c.char = -1;
-    c.el.querySelector('.card__tag').textContent = link && driver.online && i === link.seat ? `P${i + 1} · You` : `P${i + 1}`;
+    if (driver.online && i === link.seat) c.el.querySelector('.card__tag').textContent += ' · You';
   });
 }
+const orbNotice = $('#orb-notice');
 function drawHud() {
+  orbNotice.hidden = phase !== 'match' || !state.orb.active || state.frame - state.orb.next > 165;
   state.fighters.forEach((f, i) => {
     const card = cards[i];
     if (!card) return;
     if (card.char !== f.char) {
       card.char = f.char;
+      card.cooldown = -1;
       const c = FIGHTERS[f.char];
-      card.el.style.setProperty('--pc', c.color);
+      card.el.style.setProperty('--pc', i && state.fighters[0].char === f.char ? '#fff' : c.color);
+      card.el.style.setProperty('--portrait', 'url(/media/fighter_' + c.name.toLowerCase() + '_cut.webp)');
       card.el.querySelector('.card__name').textContent = i === 1 && mode === 'training' ? `${c.name} · Dummy` : c.name;
+    }
+    const power = FIGHTERS[f.char].power;
+    const seconds = Math.ceil(f.cooldown / FPS);
+    card.el.classList.toggle('ultimate-ready',f.ultimate);
+    const needsGround = f.char === 2 && !f.grounded && !seconds;
+    const label = f.ultimate
+      ? (needsGround ? 'Ultimate · Land first' : FIGHTERS[f.char].ultimate.name)
+      : needsGround ? 'Land to cast' : power.name + (seconds ? ' · ' + seconds + 's' : '');
+    if (card.power.textContent !== label) card.power.textContent = label;
+    if (card.cooldown !== f.cooldown) {
+      card.cooldown = f.cooldown;
+      card.meter.style.transform = 'scaleX(' + (1 - f.cooldown / power.cooldown) + ')';
+      card.power.classList.toggle('charging', !!f.cooldown);
     }
     if (card.shown !== f.damage) {
       if (f.damage > card.shown && card.shown >= 0) {
@@ -152,7 +209,7 @@ function drawHud() {
       if (f.stocks > 9) card.stocks.replaceChildren(document.createTextNode('∞'));
       else
         card.stocks.replaceChildren(
-          ...Array.from({ length: 3 }, (_, k) => {
+          ...Array.from({ length: setup.stocks ?? 3 }, (_, k) => {
             const pip = document.createElement('i');
             if (k >= f.stocks) pip.className = 'lost';
             return pip;
@@ -197,9 +254,9 @@ const screens = createScreens({
   // the scene behind the menus follows what is highlighted
   onPreview(p) {
     if (phase !== 'menu') return;
+    clearTimeout(previewTimer);
     const same = state.stage === p.stage && state.fighters.every((f, i) => f.char === p.chars[i]);
     if (same) return;
-    clearTimeout(previewTimer);
     previewTimer = setTimeout(() => {
       if (phase !== 'menu') return;
       screens.setup.stage = p.stage;
@@ -217,6 +274,7 @@ screens.setup.stage = setup.stage;
 function idleBackdrop() {
   phase = 'menu';
   paused = false;
+  document.body.classList.remove('paused');
   pauseEl.hidden = true;
   const s = createState({ chars: screens.setup.chars, stage: screens.setup.stage });
   driver = { state: s, tick: () => step(s, [0, 0]), info: () => '' };
@@ -240,22 +298,43 @@ function startMatch() {
   state = driver.state;
   beginCountdown();
 }
+function drawBindings() {
+  const keys = ACTIONS.map(([,bit, label]) => keyLabel(keysFor(0, bit)[0] || '—') + ' ' + label);
+  $('#bindings').textContent = mode === 'cpu' || mode === 'training'
+    ? keys.slice(4).join('   /   ') : '';
+}
 function beginCountdown() {
   stats.reset();
+  audio.prepare();
+  audio.resetScore();
+  document.body.dataset.mode = mode;
+  input.clear();
+  drawBindings();
   resetHud();
   endEl.hidden = true;
   pauseEl.hidden = true;
   paused = false;
+  document.body.classList.remove('paused');
   endShown = false;
   $('.tag').textContent = driver.online ? `Online · ${link.mode === 'p2p' ? 'direct' : 'relayed'}` : tagText();
   screens.show(null);
+  loadingUntil = performance.now()+15000;
+  document.body.classList.toggle('loading-match',!driver.online && !view.readyFor(state));
   phase = 'countdown';
   countT = 0;
   countShown = -1;
   acc = 0;
+  previousPose = null;
   last = performance.now();
 }
+let loadingUntil=0;
 function updateCountdown(dt) {
+  if(!driver.online && countT===0 && !view.readyFor(state) && performance.now()<loadingUntil){
+    countEl.textContent='Loading arena';
+    countEl.classList.add('is-on');
+    return;
+  }
+  if (countT===0) document.body.classList.remove('loading-match');
   countT += dt;
   // 3, 2, 1 each 0.7 s, then GO; online matches skip straight to GO so neither side waits on a timer
   const step_ = driver.online ? 3 : Math.min(3, Math.floor(countT / 700));
@@ -271,6 +350,7 @@ function updateCountdown(dt) {
   if (step_ === 3) {
     phase = 'match';
     acc = 0;
+    previousPose = null;
   }
 }
 
@@ -280,10 +360,17 @@ const endEl = $('#end');
 function setPaused(on) {
   if (phase !== 'match') return;
   paused = on && !state.over;
+  document.body.classList.toggle('paused', paused);
   // an online match keeps running under the menu: the other player is still playing
   pauseEl.hidden = !paused;
   $('#pick-note').hidden = !driver.online;
+  $('#pause [data-act="restart"]').hidden = !!driver.online;
   input.clear();
+  if (paused) $('#power-help').textContent = state.fighters.map(f => {
+    const c = FIGHTERS[f.char];
+    const move = f.ultimate ? c.ultimate : c.power;
+    return c.name + ' · ' + move.name + ' — ' + move.hint;
+  }).join(' ');
   if (paused) pauseEl.querySelector('[data-act="resume"]').focus();
 }
 function restart() {
@@ -292,27 +379,36 @@ function restart() {
 }
 document.addEventListener('click', (e) => {
   const act = e.target.closest('[data-act]')?.dataset.act;
-  if (act === 'resume') setPaused(false);
+  if (act === 'pause') setPaused(true);
+  else if (act === 'music') $('#music').textContent = audio.toggleMusic() ? 'Music on' : 'Music off';
+  else if (act === 'sound') toggleSound();
+  else if (act === 'resume') setPaused(false);
   else if (act === 'restart') restart();
   else if (act === 'to-select') {
-    const m = mode === 'training' ? 'training' : 'versus';
+    const m = driver.online ? 'versus' : mode;
     toMenu(null);
     screens.openSelect(m);
   } else if (act === 'to-title') toMenu('title');
   else if (act === 'to-controls') {
     pauseEl.hidden = true;
     screens.openControls(() => {
+      drawBindings();
       pauseEl.hidden = false;
       document.body.dataset.screen = 'match';
     });
   }
 });
+function toggleSound() {
+  const label = audio.toggleMute() ? 'Sound off' : 'Sound on';
+  $('#sound').textContent = label;
+  flash(label, 900);
+}
 window.addEventListener('keydown', (e) => {
   if (e.repeat || e.target.closest?.('input, textarea')) return;
-  if (screens.current) return; // the menus handle their own keys
+  if (screens.current || !onlineEl.hidden) return; // the menus handle their own keys
   if (e.code === 'Escape' && phase === 'match') setPaused(!paused);
   else if (e.code === 'KeyR' && paused) restart();
-  else if (e.code === 'KeyM') flash(audio.toggleMute() ? 'Sound off' : 'Sound on', 900);
+  else if (e.code === 'KeyM') toggleSound();
   else if (e.code === 'Backquote') {
     view.setDebug(!view.debug);
     $('#debug').hidden = !view.debug;
@@ -327,10 +423,12 @@ let endShown = false;
 function checkEnd() {
   if (phase !== 'match' || !state.over || endShown) return;
   endShown = true;
+  if (paused) setPaused(false);
+  const finished = driver;
   flash('Game!', 1400);
   audio.game();
   setTimeout(() => {
-    if (!state.over) return;
+    if (driver !== finished || !state.over) return;
     phase = 'results';
     screens.setup.chars = [...setup.chars];
     screens.setup.stage = setup.stage;
@@ -442,7 +540,7 @@ function join(code, hosting = false) {
         case 'setup':
           // the guest plays the host's match: same fighters, same stage, or the sims would diverge
           if (hosting || !validSetup(d)) return;
-          Object.assign(setup, { chars: d.chars, stage: d.stage });
+          Object.assign(setup, { chars: d.chars, stage: d.stage, stocks: 3 });
           gotSetup = true;
           if (linkReady) startOnline();
           return;
@@ -547,11 +645,14 @@ function frame(now) {
   screens.poll();
 
   if (phase === 'countdown') updateCountdown(dt);
+  if (screens.current === 'title' || screens.current === 'select' || (paused && !driver.online && !state.over)) { acc = 0; return; }
   const running = phase === 'menu' || (phase === 'match' && !(paused && !driver.online));
+  const shotMode = phase !== 'match' || !cinema ? 'off' : (driver.online || NETSIM ? 'online' : 'full');
   if (running) {
-    acc += dt;
+    acc += dt * (directShot(state, shotMode)?.speed ?? 1);
     let steps = 0;
     while (acc >= STEP_MS && steps < MAX_STEPS) {
+      previousPose = snapshot(state);
       driver.tick(input.sample(state.fighters.length));
       state = driver.state;
       acc -= STEP_MS;
@@ -560,9 +661,12 @@ function frame(now) {
     if (steps === MAX_STEPS) acc = 0;
   }
 
-  view.render(state);
+  const intro = phase === 'countdown' && cinema && !driver.online && !reducedMotion.matches ? Math.max(0,1-countT/1950) : 0;
+  const pose = running ? sampleMotion(previousPose, state, acc / STEP_MS) : state;
+  view.render(pose, intro, directShot(pose, shotMode));
   if (phase === 'match') {
     stats.update(state);
+    if (!state.over && !paused && endEl.hidden) audio.score(state.stage, state.fighters.some(f => f.stocks === 1));
     if (driver.online) document.body.classList.toggle('is-waiting', driver.waiting);
   }
   drawHud();
@@ -583,7 +687,7 @@ if (import.meta.env.DEV) {
     run(n = 1, inputs = [0, 0]) {
       for (let i = 0; i < n; i++) driver.tick(inputs);
       state = driver.state;
-      view.render(state);
+      view.render(state, 0, directShot(state, cinema ? (driver.online || NETSIM ? 'online' : 'full') : 'off'));
       if (phase === 'match') stats.update(state);
       return state.fighters.map((f) => `${ACT_NAMES[f.action]} af${f.af} x${(f.x / 256) | 0} y${(f.y / 256) | 0} ${f.damage}%`);
     },
@@ -611,8 +715,11 @@ window.addEventListener('gamepadconnected', (e) => flash(`Gamepad ${e.gamepad.in
   if (ROOM_CODE.test(code)) {
     idleBackdrop();
     openOnline(code);
+  } else if(params.has('online')) {
+    idleBackdrop();
+    openOnline();
   } else if (direct || NETSIM) {
-    mode = 'versus';
+    mode = params.has('cpu') ? 'cpu' : 'versus';
     startMatch();
   } else {
     toMenu('title');

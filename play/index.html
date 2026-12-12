@@ -3,8 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <style>html{background:#08060d;color-scheme:dark}[hidden]{display:none!important}</style>
+    <link rel="stylesheet" href="/game/style.css" />
     <title>Play — Brawlverse</title>
-    <meta name="description" content="Brawlverse playable prototype: two players, one keyboard, knock each other off the stage." />
+    <meta name="description" content="Play Brawlverse in your browser. Battle the CPU, challenge a friend or train your fighter." />
     <meta name="robots" content="noindex" />
     <meta name="theme-color" content="#08060d" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
@@ -13,31 +15,52 @@
   <body>
     <canvas id="game" aria-label="Brawlverse match"></canvas>
 
+    <div id="cinema-frame" aria-hidden="true"><span></span></div>
     <header class="bar">
       <a class="brand" href="/" aria-label="Back to the Brawlverse site">
         <svg viewBox="0 0 32 32" width="24" height="24" aria-hidden="true"><g transform="skewX(-12) translate(3.4 0)" fill="currentColor"><path d="M5 4h6v24H5z"/><path d="M13 4h6l6 5.75-6 5.75h-6z"/><path d="M13 16.5h7l7 5.75-7 5.75h-7z"/></g></svg>
         <span>BRAWLVERSE</span>
       </a>
-      <span class="tag">Prototype · Proving Grounds</span>
-      <button type="button" class="btn btn--sm" data-act="online">Play online</button>
-      <span class="hint"><kbd>Esc</kbd> controls <kbd>M</kbd> sound <kbd>`</kbd> hitboxes</span>
+      <span class="tag">Brawlverse</span>
+      <button type="button" class="btn btn--sm" data-act="pause">Pause</button>
+      <span class="hint"><kbd>Esc</kbd> pause <kbd>M</kbd> sound</span>
     </header>
 
     <div class="banner" id="banner" aria-live="polite"></div>
     <p class="waiting" role="status">Waiting for your opponent…</p>
 
+    <div id="touch" aria-label="Touch controls">
+      <div class="pad">
+        <button data-bit="UP" aria-label="Up">▲</button>
+        <button data-bit="LEFT" aria-label="Left">◀</button>
+        <button data-bit="RIGHT" aria-label="Right">▶</button>
+        <button data-bit="DOWN" aria-label="Down">▼</button>
+      </div>
+      <div class="pad">
+        <button data-bit="JUMP">Jump</button>
+        <button data-bit="SHIELD">Shield</button>
+        <button data-bit="STRONG">Smash</button>
+        <button data-bit="SPECIAL">Rise</button>
+        <button data-bit="POWER">Power</button>
+        <button data-bit="ATTACK">Attack</button>
+      </div>
+    </div>
+    <div id="orb-notice" role="status" hidden>Collect the gold orb for an ultimate</div>
+    <div id="bindings"></div>
     <section class="hud" aria-label="Damage and stocks">
       <div class="card" data-p="0">
         <span class="card__tag">P1</span>
         <span class="card__name"></span>
         <span class="card__pct"><b>0</b><small>%</small></span>
         <span class="card__stocks"></span>
+        <span class="power-name"></span><span class="power-meter"></span>
       </div>
       <div class="card" data-p="1">
         <span class="card__tag">P2</span>
         <span class="card__name"></span>
         <span class="card__pct"><b>0</b><small>%</small></span>
         <span class="card__stocks"></span>
+        <span class="power-name"></span><span class="power-meter"></span>
       </div>
     </section>
 
@@ -46,10 +69,10 @@
 
     <section class="screen screen--title" id="title" hidden aria-labelledby="title-mark">
       <div class="title__inner">
-        <h1 class="title__mark" id="title-mark">BRAWLVERSE</h1>
+        <h1 class="title__mark" id="title-mark">BRAWL<span>VERSE</span></h1>
         <p class="title__tag">Every world. One arena.</p>
         <nav class="menu" id="title-menu" aria-label="Main menu"></nav>
-        <p class="title__hint"><kbd>↑</kbd><kbd>↓</kbd> choose <kbd>Enter</kbd> select · gamepads work too</p>
+        <p class="title__hint"><kbd>↑</kbd><kbd>↓</kbd> choose <kbd>Enter</kbd> select</p>
       </div>
     </section>
 
@@ -68,7 +91,7 @@
           <span class="ppanel__name"></span>
           <span class="ppanel__role"></span>
           <div class="ppanel__stats"></div>
-          <span class="ppanel__state"></span>
+          <button type="button" class="ppanel__state"></button>
           <span class="ppanel__keys"><kbd>A</kbd><kbd>D</kbd> choose <kbd>F</kbd> lock in <kbd>H</kbd> undo</span>
         </div>
         <div class="ppanel" id="select-p2">
@@ -76,7 +99,7 @@
           <span class="ppanel__name"></span>
           <span class="ppanel__role"></span>
           <div class="ppanel__stats"></div>
-          <span class="ppanel__state"></span>
+          <button type="button" class="ppanel__state"></button>
           <span class="ppanel__keys"><kbd>←</kbd><kbd>→</kbd> choose <kbd>,</kbd> lock in <kbd>/</kbd> undo</span>
         </div>
       </div>
@@ -90,6 +113,10 @@
           <h2 id="stage-title">Choose where to fight</h2>
         </div>
       </header>
+      <div class="rules">
+        <button id="stocks" type="button"></button>
+        <button id="difficulty" type="button"></button>
+      </div>
       <div class="stage__list" id="stage-list"></div>
     </section>
 
@@ -104,7 +131,7 @@
           </thead>
           <tbody id="controls-body"></tbody>
         </table>
-        <p class="tips">Gamepads: left stick or d-pad to move, A / Y jump, X attack, B or right stick smash, bumpers and triggers shield.</p>
+        <p class="tips">Collect the gold orb for an ultimate. Gamepads: left stick or d-pad to move, A jump, Y power, X attack, B or right stick smash, bumpers and triggers shield. Press X + B for Rise.</p>
         <div class="actions">
           <button type="button" class="btn" data-screen-act="controls-back">Done</button>
           <button type="button" class="btn btn--line" data-screen-act="controls-reset">Reset to defaults</button>
@@ -138,6 +165,14 @@
           <button type="button" data-act="restart" class="btn btn--line">Restart <kbd>R</kbd></button>
           <button type="button" data-act="to-select" class="btn btn--line">Character select</button>
           <button type="button" data-act="to-controls" class="btn btn--line">Controls</button>
+          <div class="sound-settings">
+            <button type="button" class="btn btn--line" id="cinema">Camera</button>
+            <button type="button" class="btn btn--line" id="quality">Graphics</button>
+          </div>
+          <div class="sound-settings">
+            <button type="button" data-act="music" class="btn btn--line" id="music">Music on</button>
+            <button type="button" data-act="sound" class="btn btn--line" id="sound">Sound on</button>
+          </div>
           <button type="button" data-act="to-title" class="btn btn--line">Main menu</button>
         </div>
         <p class="pick__note" id="pick-note" hidden>Online matches keep running while this menu is open.</p>
@@ -145,6 +180,9 @@
           <summary>How to play</summary>
           <ul class="tips">
             <li>Attack plus a direction picks the move: tilts on the ground, aerials in the air. Smash attacks charge while held.</li>
+            <li>Collect the gold orb to recharge Power and turn your next cast into an ultimate.</li>
+            <li id="power-help"></li>
+            <li>Use Rise once per airtime to launch upward. Hold toward the stage to recover. Landing or catching a ledge restores it.</li>
             <li>Shield plus left or right rolls, plus down dodges in place. In the air, shield is an air dodge.</li>
             <li>Down on a platform drops through it. Down while falling fast-falls.</li>
             <li>Hanging on a ledge: jump, up to climb, down to let go.</li>

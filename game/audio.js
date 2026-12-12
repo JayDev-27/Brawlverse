@@ -1,4 +1,4 @@
-// Placeholder sound: every effect is synthesised with Web Audio at runtime (no sample
+// Every effect is synthesised with Web Audio at runtime (no sample
 // files, nothing to license). Hits scale with knockback so a smash sounds like one.
 
 export function createAudio() {
@@ -6,12 +6,13 @@ export function createAudio() {
   let master = null;
   let noise = null;
   let muted = false;
+  let unlocked = false;
 
   function ensure() {
     if (ctx) return ctx.state === 'running';
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return false;
-    ctx = new AC();
+    try { ctx = new AC(); } catch { return false; }
     master = ctx.createGain();
     master.gain.value = 0.55;
     const comp = ctx.createDynamicsCompressor();
@@ -27,6 +28,7 @@ export function createAudio() {
 
   // browsers start audio only after a user gesture
   const unlock = () => {
+    unlocked = true;
     ensure();
     if (ctx?.state === 'suspended') ctx.resume();
   };
@@ -34,7 +36,7 @@ export function createAudio() {
   window.addEventListener('pointerdown', unlock);
   window.addEventListener('gamepadconnected', unlock);
 
-  const ok = () => !muted && ctx && ctx.state === 'running';
+  const ok = () => unlocked && !muted && ctx && ctx.state === 'running';
 
   function env(g, t, peak, attack, decay) {
     g.gain.setValueAtTime(0.0001, t);
@@ -42,8 +44,7 @@ export function createAudio() {
     g.gain.exponentialRampToValueAtTime(0.0001, t + attack + decay);
   }
 
-  function burst({ freq = 1200, q = 0.8, type = 'lowpass', peak = 0.5, attack = 0.002, decay = 0.12, sweep = 0, pan = 0 }) {
-    const t = ctx.currentTime;
+  function burst({ freq = 1200, q = 0.8, type = 'lowpass', peak = 0.5, attack = 0.002, decay = 0.12, sweep = 0, pan = 0, t = ctx.currentTime }) {
     const src = ctx.createBufferSource();
     src.buffer = noise;
     const f = ctx.createBiquadFilter();
@@ -60,8 +61,7 @@ export function createAudio() {
     src.stop(t + attack + decay + 0.05);
   }
 
-  function tone({ freq = 120, to = 50, type = 'sine', peak = 0.6, attack = 0.003, decay = 0.18, pan = 0 }) {
-    const t = ctx.currentTime;
+  function tone({ freq = 120, to = 50, type = 'sine', peak = 0.6, attack = 0.003, decay = 0.18, pan = 0, t = ctx.currentTime }) {
     const o = ctx.createOscillator();
     o.type = type;
     o.frequency.setValueAtTime(freq, t);
@@ -75,15 +75,73 @@ export function createAudio() {
     o.stop(t + attack + decay + 0.05);
   }
 
+  // Schedule on the audio clock so a slow render doesn't change the beat.
+  let beat = 0, next = 0, music = true;
+  function score(stage, finalStock) {
+    if (!ok() || !music || document.hidden) return;
+    const eighth = 30 / [112, 136, 148, 116, 124][stage];
+    const now = ctx.currentTime;
+    if (next < now) next = now + .01;
+    while (next < now + .14) {
+      const t = next;
+      const bar = Math.floor(beat / 8) % 8;
+      const root = [73.42, 55, 61.74, 65.41, 82.41][stage] * 2 ** ([0,0,3,-2,-5,-5,-2,-2][bar] / 12);
+      const i = beat % 8;
+      if (i === 0 || i === 5 || (finalStock && i === 3)) {
+        tone({ t, freq:125, to:41, peak:.23, decay:.24 });
+      }
+      if (i === 4) burst({ t, type:'bandpass', freq:1750, peak:.095, decay:.23 });
+      if (i % 2 || finalStock) burst({ t, type:'highpass', freq:7000, peak:.024, decay:.075 });
+      if ([0,3,4,6].includes(i)) {
+        const freq = i === 6 ? root*1.5 : root;
+        tone({ t, freq, to:freq, type:'triangle', peak:.135, decay:eighth*2.8 });
+      }
+      if (i === 0) {
+        for (const interval of [2,3,4]) {
+          const freq = root*interval;
+          tone({ t, freq, to:freq*.996, type:'triangle', peak:.043, attack:.18, decay:eighth*10 });
+        }
+      }
+      if (bar % 2 || finalStock) {
+        const freq = root * [4,6,8,6,4,3,6,8][i];
+        tone({ t, freq, to:freq, pan:i%2?.38:-.38, peak:.033, attack:.012, decay:eighth*2 });
+      }
+      next += eighth;
+      beat++;
+    }
+  }
+
   return {
+    // Direct match links can reach the first frame without a menu gesture.
+    // Allocate the graph during loading. Playback still needs an input.
+    prepare: ensure,
+    score,
+    resetScore() { beat = next = 0; },
+    toggleMusic() { music = !music; return music; },
     get muted() {
       return muted;
     },
     toggleMute() {
       muted = !muted;
+      if (master) master.gain.setTargetAtTime(muted ? 0 : .55, ctx.currentTime, .01);
       return muted;
     },
     // pan: -1 left .. 1 right, from the fighter's screen position
+    power(char, pan) {
+      if (!ok()) return;
+      const [freq,to,decay]=[[130,510,.42],[1610,240,.24],[100,28,.66],[310,1260,.55]][char];
+      tone({freq,to,decay,pan,peak:.27,type:'triangle'});
+      burst({freq:freq*3,decay,pan,sweep:to/freq,peak:.26,type:'bandpass'});
+    },
+    ultimate(char, pan, final) {
+      if (!ok()) return;
+      const peak = final ? .48 : .24;
+      const decay = final ? .56 : .28;
+      const freq = [118,920,72,392][char];
+      tone({freq,to:final ? 36 : freq*1.86,peak,decay,pan,type:'triangle'});
+      burst({freq:[870,4600,260,2100][char],sweep:final ? .16 : 1.65,
+        type:'bandpass',q:1.3,decay,peak,pan});
+    },
     hit(kb, pan = 0) {
       if (!ok()) return;
       const k = Math.min(1, kb / 140);

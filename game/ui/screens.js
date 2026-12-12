@@ -52,21 +52,15 @@ export function keyLabel(code) {
 // stage traits for the stage cards, read from the layout itself
 function traits(st) {
   const w = (st.main.right - st.main.left) / 256;
-  const size = w >= 1300 ? 'Wide' : w <= 1060 ? 'Tight' : 'Mid-size';
+  const size = w >= 1470 ? 'Wide' : w <= 1310 ? 'Tight' : 'Mid-size';
   const n = st.platforms.length;
   const t = [size, n ? `${n} platform${n > 1 ? 's' : ''}` : 'No platforms'];
   if ((st.grip ?? 100) < 100) t.push('Slippery');
   return t;
 }
 
-const STAGE_ART = {
-  'Cinder Forge': 'cinder',
-  'Neon Abyss': 'neon',
-  'Sunken Colosseum': 'sunken',
-  'Frostspire Summit': 'frostspire',
-};
 const STAGE_LINE = {
-  'Proving Grounds': 'A grey-box hall for practice and testing.',
+  'Proving Grounds': 'A floating temple above the sunset clouds.',
   'Cinder Forge': 'A foundry hung on chains over a live volcano.',
   'Neon Abyss': 'A rain-slick helipad between towers.',
   'Sunken Colosseum': 'A drowned arena where old champions still watch.',
@@ -97,7 +91,7 @@ export function createScreens({ audio, onPlay, onOnline, onTitle, onPreview = ()
   let mode = 'versus'; // versus | training | online-host
   let back = null; // where Escape goes from the current screen
   let controlsDone = null; // set when Controls was opened from the pause menu
-  const setup = { chars: [0, 1], stage: 1 };
+  const setup = { chars: [0, 1], stage: 1, stocks: 3, level: 1 };
 
   function show(name) {
     current = name;
@@ -111,18 +105,27 @@ export function createScreens({ audio, onPlay, onOnline, onTitle, onPreview = ()
 
   /* ---------------------------------------------------------- title */
   const titleItems = [
-    ['versus', 'Versus', 'Two players, one keyboard or two gamepads.'],
-    ['online', 'Play online', 'Send a friend a link and fight over the internet.'],
-    ['training', 'Training', 'Practise on the grey-box stage against a dummy.'],
-    ['controls', 'Controls', 'See and change the keys.'],
+    ['cpu', 'Solo battle', 'Fight a CPU opponent'],
+    ['versus', 'Local versus', 'Two players on this device'],
+    ['online', 'Play online', 'Invite a friend'],
+    ['training', 'Training', 'Practise against a dummy'],
+    ['controls', 'Controls', 'View and remap keys'],
   ];
+  const icons = {
+    cpu: 'M4 6h16v14H4z M12 6V2h3 M8 11v2m8-2v2m-6 4h4M1 11v4m22-4v4',
+    versus: 'M3 3l4 1 12 13-2 2L4 7zM15 21l6-6m-3 3 4 4M14 7l3-3 4-1-1 4-3 3M9 15l-7 7m1-7 6 6',
+    online: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20M12 2q-9 10 0 20 9-10 0-20',
+    training: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0M12 1v5m0 12v5M1 12h5m12 0h5',
+    controls: 'M3 18Q0 5 7 5h10q7 0 4 13-1 3-6-2H9q-5 5-6 2M6 11h4m-2-2v4m7-1h.2m2-2h.2',
+  };
   let titleIdx = 0;
   function drawTitle() {
     const menu = $('#title-menu');
     menu.replaceChildren(
       ...titleItems.map(([id, label, desc], i) => {
         const b = el('button', 'menu__item', '', { type: 'button', 'data-go': id });
-        b.append(el('span', 'menu__label', label), el('span', 'menu__desc', desc));
+        b.innerHTML = `<svg class="menu__icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${icons[id]}"/></svg>`;
+        b.append(el('span', 'menu__label' , label), el('span', 'menu__desc', desc));
         b.classList.toggle('is-on', i === titleIdx);
         b.addEventListener('mouseenter', () => setTitle(i, true));
         b.addEventListener('click', () => chooseTitle(i));
@@ -140,8 +143,8 @@ export function createScreens({ audio, onPlay, onOnline, onTitle, onPreview = ()
   function chooseTitle(i = titleIdx) {
     const id = titleItems[i][0];
     audio.confirm();
-    if (id === 'versus') {
-      mode = 'versus';
+    if (id === 'versus' || id === 'cpu') {
+      mode = id;
       back = 'title';
       show('select');
     } else if (id === 'training') {
@@ -169,17 +172,21 @@ export function createScreens({ audio, onPlay, onOnline, onTitle, onPreview = ()
     sel[0].ready = sel[1].ready = false;
     sel[0].idx = setup.chars[0];
     sel[1].idx = setup.chars[1];
+    $('#select .label').textContent = titleItems.find(item => item[0] === mode)?.[1] || 'Online';
+    $('#select-p2 .ppanel__tag').textContent = mode === 'cpu' ? 'CPU' : 'P2';
+    $('#select-p2 .ppanel__keys').hidden = mode === 'cpu';
     $('#select-title').textContent = mode === 'training' ? 'Choose your fighter' : 'Choose your fighters';
     const grid = $('#select-grid');
     grid.replaceChildren(
       ...FIGHTERS.map((c, i) => {
         const card = el('button', 'fcard', '', { type: 'button', 'aria-label': `${c.name}, ${c.role}` });
         card.style.setProperty('--pc', c.color);
-        const img = el('img', 'fcard__img', '', { src: `/media/fighter_${c.name.toLowerCase()}_cut.webp?v=2`, alt: '', loading: 'eager' });
+        const img = el('img', 'fcard__img', '', { src: `/media/roster-${i}.webp`, alt: '', loading: 'eager' });
         const name = el('span', 'fcard__name', c.name);
         const role = el('span', 'fcard__role', c.role);
         const badges = el('span', 'fcard__badges');
-        card.append(img, el('span', 'fcard__shade'), name, role, badges);
+        card.append(el('span', 'fcard__floor'), img, name, role, badges,
+          el('span', 'fcard__index', String(i+1).padStart(2,'0'), {'aria-hidden':'true'}));
         card.addEventListener('click', () => {
           // the mouse drives whichever player is still choosing
           const p = sel.findIndex((s, k) => k < players() && !s.ready);
@@ -195,22 +202,36 @@ export function createScreens({ audio, onPlay, onOnline, onTitle, onPreview = ()
   }
   function renderSelect() {
     onPreview({ chars: [sel[0].idx, players() > 1 ? sel[1].idx : (sel[0].idx + 2) % FIGHTERS.length], stage: setup.stage });
+    if (mode === 'cpu') $('#select-title').textContent = sel[0].ready ? 'Choose your opponent' : 'Choose your fighter';
     const cards = [...$('#select-grid').children];
     cards.forEach((card, i) => {
       const b = card.querySelector('.fcard__badges');
       b.replaceChildren();
       for (let p = 0; p < players(); p++) {
-        if (sel[p].idx === i) b.append(el('span', `badge badge--p${p + 1}${sel[p].ready ? ' is-ready' : ''}`, `P${p + 1}`));
+        if (sel[p].idx === i && (mode !== 'cpu' || !p || sel[0].ready)) b.append(el('span', `badge badge--p${p + 1}${sel[p].ready ? ' is-ready' : ''}`, mode === 'cpu' && p ? 'CPU' : `P${p + 1}`));
       }
-      card.classList.toggle('is-hot', sel.slice(0, players()).some((s) => s.idx === i));
+      card.classList.toggle('is-hot', !!b.childElementCount);
+      card.setAttribute('aria-pressed', String(!!b.childElementCount));
+      card.classList.toggle('is-locked', !!b.querySelector('.is-ready'));
     });
     for (let p = 0; p < 2; p++) {
       const panel = $(`#select-p${p + 1}`);
       const c = FIGHTERS[sel[p].idx];
       panel.style.setProperty('--pc', c.color);
       panel.querySelector('.ppanel__name').textContent = c.name;
-      panel.querySelector('.ppanel__role').textContent = c.role;
-      panel.querySelector('.ppanel__state').textContent = sel[p].ready ? 'Ready' : 'Choosing…';
+      panel.querySelector('.ppanel__role').textContent = c.power.name;
+      let hint = panel.querySelector('.power-hint');
+      if (!hint) {
+        hint = el('span','power-hint');
+        panel.querySelector('.ppanel__stats').after(hint);
+      }
+      hint.textContent = c.power.hint;
+      const action = panel.querySelector('.ppanel__state');
+      const waiting = mode === 'cpu' && p && !sel[0].ready;
+      action.disabled = !!waiting;
+      action.textContent = sel[p].ready ? '✓ Ready' : waiting ? 'Waiting' : 'Lock in';
+      action.setAttribute('aria-label', (sel[p].ready ? 'Unlock ' : 'Lock in ') + c.name + ' for ' + panel.querySelector('.ppanel__tag').textContent);
+      action.onclick = () => sel[p].ready ? unlock(p) : lock(p);
       panel.classList.toggle('is-ready', sel[p].ready);
       const bars = panel.querySelector('.ppanel__stats');
       bars.replaceChildren(
@@ -240,7 +261,7 @@ export function createScreens({ audio, onPlay, onOnline, onTitle, onPreview = ()
     sel[p].ready = true;
     audio.lockIn(p ? 0.4 : -0.4);
     renderSelect();
-    if (sel.slice(0, players()).every((s) => s.ready)) setTimeout(() => current === 'select' && proceedFromSelect(), 450);
+    if (sel.slice(0, players()).every((s) => s.ready)) setTimeout(() => current === 'select' && sel.slice(0, players()).every(s => s.ready) && proceedFromSelect(), 450);
   }
   function unlock(p) {
     if (p < players() && sel[p].ready) {
@@ -251,12 +272,15 @@ export function createScreens({ audio, onPlay, onOnline, onTitle, onPreview = ()
     }
     return false;
   }
+  function playSelected() {
+    onPlay({ ...setup, stocks: mode === 'online-host' ? 3 : setup.stocks }, mode);
+  }
   function proceedFromSelect() {
     setup.chars = [sel[0].idx, mode === 'training' ? (sel[0].idx + 2) % FIGHTERS.length : sel[1].idx];
     if (mode === 'training') {
       setup.stage = 0;
       show(null);
-      onPlay({ ...setup }, mode);
+      playSelected();
     } else {
       back = 'select';
       show('stage');
@@ -265,16 +289,24 @@ export function createScreens({ audio, onPlay, onOnline, onTitle, onPreview = ()
 
   /* ---------------------------------------------------------- stage select */
   let stageIdx = 1;
+  const levels = ['Easy', 'Normal', 'Expert'];
+  function drawRules() {
+    $('.rules').hidden = mode === 'online-host';
+    $('#stocks').textContent = 'Stocks  ‹  ' + setup.stocks + '  ›';
+    $('#difficulty').hidden = mode !== 'cpu';
+    $('#difficulty').textContent = 'CPU  ‹  ' + levels[setup.level] + '  ›';
+  }
+  $('#stocks').onclick = () => { setup.stocks = setup.stocks % 5 + 1; audio.move(); drawRules(); };
+  $('#difficulty').onclick = () => { setup.level = (setup.level + 1) % 3; audio.move(); drawRules(); };
   function drawStage() {
+    drawRules();
     stageIdx = setup.stage;
     const list = $('#stage-list');
     list.replaceChildren(
       ...STAGES.map((st, i) => {
         const card = el('button', 'scard', '', { type: 'button' });
-        const art = STAGE_ART[st.name];
         const pic = el('span', 'scard__art');
-        if (art) pic.style.backgroundImage = `url(/media/stage_${art}.webp)`;
-        else pic.classList.add('scard__art--grid');
+        pic.style.backgroundImage = `url(/arenas/${i}.jpg)`;
         const meta = el('span', 'scard__meta');
         meta.append(el('span', 'scard__name', st.name), el('span', 'scard__line', STAGE_LINE[st.name] || ''));
         const tags = el('span', 'scard__tags');
@@ -297,13 +329,14 @@ export function createScreens({ audio, onPlay, onOnline, onTitle, onPreview = ()
     if (next !== stageIdx && !quiet) audio.move();
     stageIdx = next;
     [...$('#stage-list').children].forEach((c, k) => c.classList.toggle('is-on', k === stageIdx));
+    if (!quiet) $('#stage-list').children[stageIdx]?.scrollIntoView({block:'nearest'});
     onPreview({ chars: [sel[0].idx, sel[1].idx], stage: stageIdx });
   }
   function chooseStage() {
     setup.stage = stageIdx;
     audio.confirm();
     show(null);
-    onPlay({ ...setup }, mode);
+    playSelected();
   }
 
   /* ---------------------------------------------------------- controls */
@@ -343,14 +376,15 @@ export function createScreens({ audio, onPlay, onOnline, onTitle, onPreview = ()
 
   /* ---------------------------------------------------------- results */
   function showResults({ state, stats, online }) {
+    const who = i => mode === 'cpu' && i === 1 ? 'CPU' : 'P' + (i + 1);
     const w = state.fighters[state.winner];
     const box = root.results;
     const c = w ? FIGHTERS[w.char] : null;
     box.style.setProperty('--pc', c ? c.color : '#ffffff');
     $('#results-title').textContent = c ? `${c.name} wins` : 'Draw';
-    $('#results-sub').textContent = w ? `P${w.id + 1} · ${w.stocks} stock${w.stocks === 1 ? '' : 's'} left` : '';
+    $('#results-sub').textContent = w ? `${who(w.id)} · ${w.stocks} stock${w.stocks === 1 ? '' : 's'} left` : '';
     const img = $('#results-img');
-    if (c) img.src = `/media/fighter_${c.name.toLowerCase()}_cut.webp?v=2`;
+    if (c) img.src = `/media/roster-${w.char}.webp`;
     img.hidden = !c;
     const rows = [
       ['KOs', (d) => d.kos],
@@ -365,7 +399,7 @@ export function createScreens({ audio, onPlay, onOnline, onTitle, onPreview = ()
     const head = el('tr');
     head.append(el('th'));
     state.fighters.forEach((f) => {
-      const th = el('th', 'res__who', `P${f.id + 1} ${FIGHTERS[f.char].name}`);
+      const th = el('th', 'res__who', `${who(f.id)} ${FIGHTERS[f.char].name}`);
       th.style.setProperty('--pc', FIGHTERS[f.char].color);
       head.append(th);
     });
@@ -431,6 +465,8 @@ export function createScreens({ audio, onPlay, onOnline, onTitle, onPreview = ()
       return true;
     }
     if (current === 'select') {
+      if (mode === 'cpu') it.p = sel[0].ready && (!it.back || sel[1].ready) ? 1 : 0;
+      if (mode === 'training') it.p = 0;
       if (it.dir) moveSel(it.p, it.dir[0] + it.dir[1]);
       else if (it.ok) lock(it.p);
       else if (it.back && !unlock(it.p)) {
@@ -469,6 +505,8 @@ export function createScreens({ audio, onPlay, onOnline, onTitle, onPreview = ()
     (e) => {
       if (!current || e.repeat) return;
       if (e.target.closest?.('input, textarea')) return;
+      if (current === 'select' && e.target.closest?.('#select button') &&
+          ['Space', 'Enter', 'NumpadEnter'].includes(e.code)) return;
       if (current === 'controls' && waiting) {
         e.preventDefault();
         e.stopPropagation();
@@ -479,6 +517,10 @@ export function createScreens({ audio, onPlay, onOnline, onTitle, onPreview = ()
         waiting = null;
         drawControls();
         return;
+      }
+      if (current === 'stage' && mode !== 'online-host') {
+        if (e.code === 'KeyQ') return $('#stocks').click();
+        if (mode === 'cpu' && e.code === 'KeyE') return $('#difficulty').click();
       }
       const it = menuIntent(e.code);
       if (it) {
@@ -531,12 +573,13 @@ export function createScreens({ audio, onPlay, onOnline, onTitle, onPreview = ()
       audio.back();
       show(back || 'title');
     } else if (go === 'stage-back') {
+      back = 'title';
       audio.back();
       show('select');
     } else if (go === 'rematch') {
       audio.confirm();
       show(null);
-      onPlay({ ...setup }, mode);
+      playSelected();
     } else if (go === 'reselect') {
       audio.confirm();
       back = 'title';

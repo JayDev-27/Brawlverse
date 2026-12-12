@@ -23,6 +23,11 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: npm ci --prefix server
+      - name: ESLint
+        run: npm run lint
+      - name: Room server tests
+        run: npm --prefix server test
       - name: Syntax check
         run: npm run check
       - name: Simulation tests

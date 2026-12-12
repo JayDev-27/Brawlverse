@@ -9,7 +9,13 @@ const loader = new GLTFLoader();
 // each file loads once; every fighter instance (two in a mirror match) gets its own clone
 const cache = new Map();
 const load = (url) => {
-  if (!cache.has(url)) cache.set(url, loader.loadAsync(url));
+  if (!cache.has(url)) {
+    const pending = loader.loadAsync(url).catch(error => {
+      cache.delete(url);
+      throw error;
+    });
+    cache.set(url, pending);
+  }
   return cache.get(url);
 };
 const prepared = new WeakSet(); // clips whose root motion is already stripped
@@ -17,16 +23,22 @@ const FADE = 0.09; // seconds to blend between clips
 
 // the sim moves the fighter; clips must not carry it away. Pin the hips' sideways
 // (and, for airborne clips, vertical) travel to where the clip starts.
-function stripRootMotion(clip) {
+function stripRootMotion(clip, idle) {
   const air = AIR_CLIPS.has(clip.name);
   for (const tr of clip.tracks) {
     if (!/Hips\.position$/.test(tr.name)) continue;
     const v = tr.values;
-    const [x0, y0, z0] = [v[0], v[1], v[2]];
+    // These GLBs have a rotated skeleton parent. Local -Z is world up.
+    const [x0, y0, z0] = idle || v;
+    const startHeight = v[2];
     for (let i = 0; i < v.length; i += 3) {
       v[i] = x0;
-      v[i + 2] = z0;
-      if (air) v[i + 1] = y0;
+      v[i + 1] = y0;
+      if (air) v[i + 2] = startHeight;
+      else if (clip.name === 'land') v[i + 2] = Math.max(z0, v[i + 2]);
+      // Grounded clips can include a full jump in the source capture.
+      // Keep its anticipation and crouch but cap the lift above the idle hips.
+      else v[i + 2] = Math.max(z0 * 1.08, v[i + 2]);
     }
   }
   return clip;
@@ -48,6 +60,9 @@ export async function loadFighterModel(url, movesUrl, height, name) {
     o.castShadow = true;
     o.frustumCulled = false; // skinned bounds lag behind the pose
     o.material = o.material.clone();
+    // Only the original translucent hair needs two passes. Opaque surfaces
+    // are flagged transparent for dodge fades, but can draw both sides at once.
+    o.material.forceSinglePass = !o.material.transparent;
     o.material.transparent = true;
     materials.push(o.material);
   });
@@ -56,9 +71,11 @@ export async function loadFighterModel(url, movesUrl, height, name) {
   root.add(model);
 
   const clips = new Map();
-  for (const c of [...base.animations, ...(moves?.animations || [])]) {
+  const animations = [...base.animations, ...(moves?.animations || [])];
+  const idle = animations.findLast(c => c.name === 'Idle')?.tracks.find(t => /Hips\.position$/.test(t.name))?.values;
+  for (const c of animations) {
     if (!prepared.has(c)) {
-      stripRootMotion(c);
+      stripRootMotion(c, idle);
       prepared.add(c);
     }
     clips.set(c.name, c);
@@ -110,12 +127,30 @@ export async function loadFighterModel(url, movesUrl, height, name) {
   if (clips.has('Idle')) actionFor('Idle').setEffectiveWeight(0);
 
   let cur = null; // { name, action }
-  let prev = null; // { action, w }
+  const hands = [bone(/LeftHand$/), bone(/RightHand$/)].filter(Boolean);
+  const palms = hands.map(() => new THREE.Vector3());
+  let outgoing = [];
+  let fade = FADE;
   let blend = 1;
 
   return {
     root,
     materials,
+    // Correct the blended render pose only. A grounded slam can have
+    // negative toe height even after removing hip translation.
+    keepAboveFloor(floor) {
+      root.position.y = 0;
+      if (floor === null || !feet.length) return;
+      let lowest = Infinity;
+      for (const foot of feet) lowest = Math.min(lowest, foot.getWorldPosition(p).y);
+      const scale = root.parent?.matrixWorld.elements[5] || 1;
+      if (lowest < floor + .012 && scale > .1)
+        root.position.y = Math.min(.3, (floor + .012 - lowest) / scale);
+    },
+    leadingHand(facing) {
+      hands.forEach((hand,i) => hand.getWorldPosition(palms[i]));
+      return palms.reduce((best,h) => !best || (h.x-best.x)*facing > 0 ? h : best, null);
+    },
     clipNames: [...clips.keys()],
     // what is playing, for dev tooling
     debug() {
@@ -126,21 +161,21 @@ export async function loadFighterModel(url, movesUrl, height, name) {
       const p = pick(f);
       const name = resolveClip(p.name, has);
       if (!cur || cur.name !== name) {
-        if (prev) prev.action.setEffectiveWeight(0);
-        prev = cur ? { action: cur.action } : null;
+        // Retain the entire pose on interruption, including unfinished fades.
+        outgoing = [...actions.values()].map(a => [a, a.getEffectiveWeight()]).filter(([,w]) => w > 0);
         cur = { name, action: actionFor(name) };
-        blend = prev ? 0 : 1;
+        fade = p.attack ? Math.min(FADE, Math.max(.025, p.attack.hits[0].f0 / 75))
+          : name === 'hurt' || name === 'tumble' ? .045 : .115;
+        blend = outgoing.length ? 0 : 1;
       }
-      blend = Math.min(1, blend + dt / FADE);
+      blend = Math.min(1, blend + dt / fade);
+      const weight = blend*blend*(3-2*blend);
       cur.action.time = sampleTime(p, cur.action.getClip().duration, windows[name]);
-      cur.action.setEffectiveWeight(blend);
-      if (prev) {
-        prev.action.setEffectiveWeight(1 - blend);
-        if (blend >= 1) {
-          prev.action.setEffectiveWeight(0);
-          prev = null;
-        }
+      cur.action.setEffectiveWeight(weight);
+      for (const [a,w] of outgoing) {
+        a.setEffectiveWeight(w*(1-weight) + (a === cur.action ? weight : 0));
       }
+      if (blend === 1 && outgoing.length) outgoing = [];
       mixer.update(0);
     },
   };

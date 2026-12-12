@@ -1,5 +1,9 @@
+import { createUltimateFX } from '../game/view/ultimates.js';
+import { finish } from './finish.js';
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { loadFighterModel } from '../game/view/model.js';
+import { createPowers } from '../game/view/powers.js';
+import { ACT, FIGHTERS, MOVE_IDS, SUB } from '../game/sim/sim.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import gsap from 'gsap';
 
@@ -136,7 +140,9 @@ export function initFighters({ canvas, fighters, lite, reduced }) {
 
   // lighting: soft studio reflections so armour and metal read properly, then key and rim lights
   const pmrem = new THREE.PMREMGenerator(renderer);
-  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  const room = new RoomEnvironment();
+  scene.environment = pmrem.fromScene(room, 0.04).texture;
+  room.dispose();
   scene.environmentIntensity = 0.55;
   pmrem.dispose();
   scene.add(new THREE.HemisphereLight(0xfff1e0, 0x1a1420, 1.5));
@@ -155,69 +161,98 @@ export function initFighters({ canvas, fighters, lite, reduced }) {
   const lightColors = [rimL.color, rimR.color, under.color];
 
   // models: first one now, the rest right after
-  const loader = new GLTFLoader();
   const models = fighters.map(() => null);
-  const mixers = fighters.map(() => null);
-  function load(i) {
-    return new Promise((res) => {
-      loader.load(
-        fighters[i].model,
-        (g) => {
-          const f = fighters[i];
-          const m = g.scene;
-          m.traverse((o) => {
-            if (f.hide?.includes(o.name)) o.visible = false;
-            if (o.isMesh) {
-              o.frustumCulled = false; // skinned bounds are unreliable while animating
-              if (f.flat) {
-                o.material.roughness = 0.72;
-                o.material.metalness = 0.05;
-              }
-            }
-          });
-          // normalise: stand on the disc, centred, at a common height
-          const box = new THREE.Box3().setFromObject(m);
-          const size = box.getSize(new THREE.Vector3());
-          const k = (H * 0.86) / size.y;
-          m.scale.setScalar(k);
-          m.position.set(-(box.min.x + size.x / 2) * k, -box.min.y * k - H / 2, -(box.min.z + size.z / 2) * k);
-          const holder = new THREE.Group();
-          holder.add(m);
-          holder.visible = i === current;
-          holder.scale.setScalar(i === current ? 1 : 0.001);
-          turn.add(holder);
-
-          const mixer = new THREE.AnimationMixer(m);
-          const clip = (n) => g.animations.find((c) => c.name === n);
-          const idle = mixer.clipAction(clip(f.idle) || clip('Idle') || g.animations[0]);
-          idle.play();
-          const introClip = clip(f.intro);
-          const intro = introClip ? mixer.clipAction(introClip) : null;
-          if (intro) {
-            intro.setLoop(THREE.LoopOnce, 1);
-            intro.clampWhenFinished = false;
-            mixer.addEventListener('finished', () => {
-              intro.fadeOut(0.25);
-              idle.reset().fadeIn(0.25).play();
-            });
-          }
-          mixers[i] = {
-            mixer,
-            strike() {
-              if (!intro || reduced) return;
-              idle.fadeOut(0.15);
-              intro.reset().fadeIn(0.15).play();
-            },
-          };
-          models[i] = holder;
-          res();
-        },
-        undefined,
-        res
-      );
-    });
+  const actors = [];
+  const fx = new THREE.Group();
+  fx.position.y = -H / 2;
+  fx.scale.setScalar(2.35);
+  fx.rotation.y = -0.65;
+  turn.add(fx);
+  const drawPower = createPowers(fx);
+  const ultimateRig = new THREE.Group();
+  fx.add(ultimateRig);
+  const drawUltimate = createUltimateFX(ultimateRig);
+  const emitter = new THREE.Vector3();
+  const noTarget = {hitFrame:-1,ultimateHit:false};
+  const idle = {action:ACT.IDLE,powerHit:false};
+  let previewFrame = null, playUltimate = false, scrollFrame = 0, previewOrigin = 0;
+  let lastProgress = -1;
+  const button = document.querySelector('#ultimate-preview');
+  function progress(p) {
+    const value = Math.round(p*1000)/1000;
+    if (value === lastProgress) return;
+    lastProgress=value;
+    button.style.setProperty('--played',value);
   }
-
+  // Leave point lights attached at zero intensity, including between casts.
+  // Adding/removing lights invalidates every physical material in the studio.
+  function clearEffects() {
+    drawPower(idle,0);
+    drawUltimate(idle,noTarget,0);
+  }
+  clearEffects();
+  async function load(i) {
+    const f = fighters[i];
+    try {
+      const model = await loadFighterModel(f.model, f.model.replace('/ascendant/', '/mixamo/').replace('.glb', '_moves.glb'), H * 0.84, f.name);
+      model.materials.forEach((m) => finish(m, f.name, true));
+      model.root.position.y = -H / 2;
+      model.root.visible = i === current;
+      turn.add(model.root);
+      actors[i] = model;
+      models[i] = model.root;
+      model.update({ action: ACT.IDLE, af: 0 }, 1);
+    } catch (error) {
+      console.warn('Could not load ' + f.name, error);
+    }
+  }
+  function pose(t, dt) {
+    const model = actors[current];
+    if (!model) return;
+    const fighter = FIGHTERS[current];
+    if (previewFrame !== null && previewFrame >= (playUltimate ? fighter.ultimate : fighter.moves.power).total) {
+      previewFrame = null;
+      playUltimate = false;
+    }
+    const manual = previewFrame !== null;
+    const empowered = manual ? playUltimate : scrollFrame > .001 && scrollFrame < .999;
+    const af = manual ? previewFrame : scrollFrame * fighter.ultimate.total;
+    progress(manual && playUltimate ? af/fighter.ultimate.total : scrollFrame);
+    if (!manual && !empowered) {
+      clearEffects();
+      model.update({ action: ACT.IDLE, af: t * 60 }, dt);
+      return;
+    }
+    const f = {
+      char: current, empowered, hitMask:0, powerHit:false,
+      action: ACT.ATTACK,
+      move: MOVE_IDS.indexOf('power'),
+      af,
+      x: 0,
+      y: 0,
+      facing: 1,
+      boltFrames: !empowered && current === 0 && af >= 10 ? 36 - af : 0,
+      boltX: (67 + 9 * (af - 10)) * SUB,
+      boltY: 83 * SUB,
+      boltDir: 1,
+    };
+    model.update(f, dt);
+    const hand = current === 0 && af < 10 ? model.leadingHand(1) : null;
+    drawPower(f, af, hand && fx.worldToLocal(hand));
+    // The studio model faces the copy, whereas the fight plane faces +X.
+    // Align Solar Rupture with the leading palm as the visitor rotates Kael.
+    ultimateRig.position.setScalar(0);
+    ultimateRig.rotation.y = current === 0 ? -1.45 : 0;
+    if (current === 0 && empowered && af >= 19) {
+      const palm = model.leadingHand(-1);
+      if (palm) {
+        emitter.set(.52,.9,0).applyQuaternion(ultimateRig.quaternion);
+        ultimateRig.position.copy(fx.worldToLocal(palm)).sub(emitter);
+      }
+    }
+    drawUltimate(f,noTarget,af);
+    if (manual) previewFrame += dt * (playUltimate ? 38 : 27);
+  }
   // ---- the stand: a dark metal plinth with a lit rim, contact shadow, floor glow and a light shaft ----
   const FLOOR = -H / 2;
   const PED_H = 0.26;
@@ -237,13 +272,13 @@ export function initFighters({ canvas, fighters, lite, reduced }) {
   const discU = { uColor: { value: color }, uTime: { value: 0 } };
   const plinth = new THREE.Mesh(
     new THREE.CylinderGeometry(1.5, 1.62, PED_H, 96, 1),
-    new THREE.MeshStandardMaterial({ color: 0x0c0a10, metalness: 0.9, roughness: 0.38, envMapIntensity: 0.35 })
+    new THREE.MeshStandardMaterial({ color: 0x0c0a10, metalness: 0.9, roughness: 0.38, envMapIntensity: 0.35 }),
   );
   plinth.position.y = FLOOR - PED_H / 2;
   rig.add(plinth);
   const cap = new THREE.Mesh(
     new THREE.CircleGeometry(1.5, 96),
-    new THREE.ShaderMaterial({ uniforms: discU, vertexShader: UV_VERT, fragmentShader: CAP_FRAG, toneMapped: false })
+    new THREE.ShaderMaterial({ uniforms: discU, vertexShader: UV_VERT, fragmentShader: CAP_FRAG, toneMapped: false }),
   );
   cap.rotation.x = -Math.PI / 2;
   cap.position.y = FLOOR + 0.001;
@@ -254,7 +289,10 @@ export function initFighters({ canvas, fighters, lite, reduced }) {
   rimTop.rotation.x = Math.PI / 2;
   rimTop.position.y = FLOOR + 0.004;
   rig.add(rimTop);
-  const rimLow = new THREE.Mesh(new THREE.TorusGeometry(1.62, 0.006, 8, 160), new THREE.MeshBasicMaterial({ color, toneMapped: false, transparent: true, opacity: 0.45 }));
+  const rimLow = new THREE.Mesh(
+    new THREE.TorusGeometry(1.62, 0.006, 8, 160),
+    new THREE.MeshBasicMaterial({ color, toneMapped: false, transparent: true, opacity: 0.45 }),
+  );
   rimLow.rotation.x = Math.PI / 2;
   rimLow.position.y = FLOOR - PED_H;
   rig.add(rimLow);
@@ -264,7 +302,7 @@ export function initFighters({ canvas, fighters, lite, reduced }) {
 
   const shadow = new THREE.Mesh(
     new THREE.PlaneGeometry(2.2, 2.2),
-    new THREE.ShaderMaterial({ vertexShader: UV_VERT, fragmentShader: SHADOW_FRAG, transparent: true, depthWrite: false })
+    new THREE.ShaderMaterial({ vertexShader: UV_VERT, fragmentShader: SHADOW_FRAG, transparent: true, depthWrite: false }),
   );
   shadow.rotation.x = -Math.PI / 2;
   shadow.position.y = FLOOR + 0.006;
@@ -278,7 +316,7 @@ export function initFighters({ canvas, fighters, lite, reduced }) {
   const SHAFT_LEN = 8;
   const shaft = new THREE.Mesh(
     new THREE.CylinderGeometry(0.55, 1.75, SHAFT_LEN, 64, 1, true),
-    additive(discU, SHAFT_VERT, SHAFT_FRAG, { side: THREE.DoubleSide })
+    additive(discU, SHAFT_VERT, SHAFT_FRAG, { side: THREE.DoubleSide }),
   );
   shaft.position.y = FLOOR + SHAFT_LEN / 2;
   rig.add(shaft);
@@ -308,7 +346,7 @@ export function initFighters({ canvas, fighters, lite, reduced }) {
       transparent: true,
       depthWrite: false,
       toneMapped: false,
-    })
+    }),
   );
   dust.frustumCulled = false;
   scene.add(dust);
@@ -332,12 +370,12 @@ export function initFighters({ canvas, fighters, lite, reduced }) {
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
-    const visH = 2 * camera.position.z * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+    const visH = 2 * 10 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
     const visW = visH * camera.aspect;
     const W = (H * 896) / 1200;
     if (camera.aspect < 0.9) {
-      rig.scale.setScalar(Math.min(1, (visW * 1.05) / W, (visH * 0.56) / H));
-      rig.position.set(0, visH * 0.2, 0);
+      rig.scale.setScalar(Math.min(1, (visW * 1.05) / W, (visH * 0.452) / H));
+      rig.position.set(0, visH * 0.176, 0);
     } else {
       // leave room under the feet so the whole plinth sits in frame
       const narrow = camera.aspect < 1.35;
@@ -348,8 +386,8 @@ export function initFighters({ canvas, fighters, lite, reduced }) {
   }
 
   function tick(now) {
-    requestAnimationFrame(tick);
     if (!visible) return;
+    requestAnimationFrame(tick);
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
     const t = (discU.uTime.value += reduced ? 0 : dt);
@@ -363,13 +401,19 @@ export function initFighters({ canvas, fighters, lite, reduced }) {
       state.vel += ((target - state.spin) * 14 - state.vel * 6.5) * dt;
       state.spin += state.vel * dt;
     }
-    mixers[current]?.mixer.update(dt);
     mouseS.lerp(mouse, 0.06);
+    // Leave room above Nyx for the raised blade, particularly on phones.
+    const blade = current === 1;
+    const scale = blade ? (camera.aspect < 0.9 ? 0.76 : 0.81) : 1;
+    turn.scale.setScalar(scale);
     turn.rotation.y = state.spin + state.scroll;
-    turn.position.y = reduced ? 0 : Math.sin(t * 0.9) * 0.05;
+    turn.position.y = (scale - 1) * H * 0.5 + (reduced ? 0 : Math.sin(t * 0.9) * 0.05);
+    const orbit = Math.sin(Math.PI*scrollFrame);
+    camera.position.z = 10 + orbit*.85;
     camera.position.x = mouseS.x * 0.6;
     camera.position.y = -mouseS.y * 0.35;
     camera.lookAt(0, 0, 0);
+    pose(t, dt);
     renderer.render(scene, camera);
   }
 
@@ -378,6 +422,7 @@ export function initFighters({ canvas, fighters, lite, reduced }) {
     px = e.clientX;
     state.vel = 0;
   });
+  window.addEventListener('pointercancel', () => (dragging = false));
   window.addEventListener('pointerup', () => (dragging = false));
   window.addEventListener(
     'pointermove',
@@ -389,20 +434,31 @@ export function initFighters({ canvas, fighters, lite, reduced }) {
       state.vel = d * 60;
       px = e.clientX;
     },
-    { passive: true }
+    { passive: true },
   );
   window.addEventListener('resize', layout);
   layout();
-  requestAnimationFrame(tick);
 
   load(0).then(async () => {
     for (let i = 1; i < fighters.length; i++) await load(i);
   });
 
   return {
+    preview(ultimate = false) {
+      previewOrigin = scrollFrame;
+      playUltimate = ultimate;
+      previewFrame = 0;
+      if (!reduced) {
+        state.spin = -0.78;
+        state.vel = -0.7;
+      }
+    },
     go(i, dir = 1) {
       if (i === current) return;
       const from = models[current];
+      previewFrame = null;
+      playUltimate = false;
+      clearEffects();
       current = i;
       const c = new THREE.Color(fighters[i].color);
       gsap.to(color, { r: c.r, g: c.g, b: c.b, duration: 0.8, onUpdate: () => lightColors.forEach((l) => l.copy(color)) });
@@ -422,7 +478,7 @@ export function initFighters({ canvas, fighters, lite, reduced }) {
         if (reduced) return to.scale.setScalar(1);
         state.spin = REST - dir * 1.4; // swing in and settle facing the camera
         state.vel = dir * 4;
-        mixers[current]?.strike();
+
         gsap.fromTo(to.scale, { x: 0.6, y: 0.6, z: 0.6 }, { x: 1, y: 1, z: 1, duration: 0.9, ease: 'expo.out' });
       };
       if (!from || reduced) {
@@ -443,13 +499,20 @@ export function initFighters({ canvas, fighters, lite, reduced }) {
       });
     },
     setScroll(v) {
-      state.scroll = v;
+      if (previewFrame!==null && Math.abs(v-previewOrigin)>.055) {
+        previewFrame=null;
+        playUltimate=false;
+      }
+      scrollFrame = v;
+      state.scroll = Math.sin(v*Math.PI*2)*.33;
     },
     setVisible(v) {
+      if (visible === v) return;
       visible = v;
       if (v) {
         last = performance.now();
         layout();
+        requestAnimationFrame(tick);
       }
     },
   };

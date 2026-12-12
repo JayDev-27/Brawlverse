@@ -1,7 +1,7 @@
 // Turns the keyboard and gamepads into one button bitmask per player per frame.
 // The sim only ever sees these bits, which is also what the netcode will send.
 
-import { BTN } from './sim/sim.js';
+import { BTN, SPECIAL } from './sim/sim.js';
 
 const { LEFT, RIGHT, UP, DOWN, JUMP, ATTACK, STRONG, SHIELD } = BTN;
 
@@ -15,11 +15,13 @@ export const ACTIONS = [
   ['attack', ATTACK, 'Attack'],
   ['strong', STRONG, 'Smash'],
   ['shield', SHIELD, 'Shield'],
+  ['special', SPECIAL, 'Rise'],
+  ['power', BTN.POWER, 'Power'],
 ];
 
 // event.code -> button, per player
 export const DEFAULT_KEYS = [
-  { KeyA: LEFT, KeyD: RIGHT, KeyW: UP, KeyS: DOWN, Space: JUMP, KeyF: ATTACK, KeyG: STRONG, KeyH: SHIELD },
+  { KeyA: LEFT, KeyD: RIGHT, KeyW: UP, KeyS: DOWN, Space: JUMP, KeyF: ATTACK, KeyG: STRONG, KeyH: SHIELD, KeyJ: SPECIAL, KeyK: BTN.POWER },
   {
     ArrowLeft: LEFT,
     ArrowRight: RIGHT,
@@ -32,6 +34,8 @@ export const DEFAULT_KEYS = [
     Period: STRONG,
     Numpad2: STRONG,
     Slash: SHIELD,
+    Semicolon: SPECIAL,
+    Quote: BTN.POWER,
     Numpad3: SHIELD,
   },
 ];
@@ -47,6 +51,12 @@ try {
     saved.forEach((m, i) => {
       const clean = Object.fromEntries(Object.entries(m).filter(([k, v]) => typeof k === 'string' && valid.has(v)));
       if (Object.keys(clean).length) KEYS[i] = clean;
+    });
+    // Preserve custom bindings from before powers were added.
+    KEYS.forEach((map,i) => {
+      for (const [code, bit] of Object.entries(DEFAULT_KEYS[i])) {
+        if ([SPECIAL, BTN.POWER].includes(bit) && !Object.values(map).includes(bit) && !KEYS.some(m => code in m)) map[code] = bit;
+      }
     });
   }
 } catch {
@@ -86,8 +96,10 @@ function padBits(p) {
   if (ax > DEAD || btn(15)) b |= RIGHT;
   if (ay < -DEAD || btn(12)) b |= UP;
   if (ay > DEAD || btn(13)) b |= DOWN;
-  if (btn(0) || btn(3)) b |= JUMP;
+  if (btn(0)) b |= JUMP;
   if (btn(2)) b |= ATTACK;
+  if (btn(8)) b |= SPECIAL;
+  if (btn(3)) b |= BTN.POWER;
   if (btn(1)) b |= STRONG;
   if (btn(4) || btn(5) || btn(6) || btn(7)) b |= SHIELD;
   // the right stick throws a smash attack in its direction
@@ -101,6 +113,24 @@ function padBits(p) {
 }
 
 export function createInput(target = window) {
+  const touches = new Map();
+  let taps = 0;
+  const pad = document.querySelector('#touch');
+  function track(event) {
+    const button = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-bit]');
+    const bit = button?.dataset.bit === 'SPECIAL' ? SPECIAL : BTN[button?.dataset.bit] || 0;
+    if (bit !== touches.get(event.pointerId)) taps |= bit;
+    touches.set(event.pointerId, bit);
+  }
+  pad?.addEventListener('pointerdown', event => {
+    event.preventDefault();
+    pad.setPointerCapture(event.pointerId);
+    track(event);
+  });
+  pad?.addEventListener('pointermove', event => {
+    if (touches.has(event.pointerId)) track(event);
+  });
+  pad?.addEventListener('lostpointercapture', event => touches.delete(event.pointerId));
   const held = new Set();
   const tapped = new Set(); // pressed since the last sample, so a tap shorter than a frame still counts
   const isGameKey = (code) => KEYS.some((m) => code in m);
@@ -116,6 +146,8 @@ export function createInput(target = window) {
   };
   const up = (e) => held.delete(e.code);
   const clear = () => {
+    touches.clear();
+    taps = 0;
     held.clear();
     tapped.clear();
   };
@@ -137,6 +169,9 @@ export function createInput(target = window) {
       pads.forEach((p, i) => {
         if (i < players) out[i] |= padBits(p);
       });
+      out[0] |= taps;
+      taps = 0;
+      for (const bit of touches.values()) out[0] |= bit;
       tapped.clear();
       return out;
     },

@@ -15,8 +15,10 @@ export { FIGHTERS, MOVES, MOVE_IDS, SUB };
 export const FPS = 60;
 
 // one bit per button in a player's input for a frame
-export const BTN = { LEFT: 1, RIGHT: 2, UP: 4, DOWN: 8, JUMP: 16, ATTACK: 32, STRONG: 64, SHIELD: 128 };
+export const BTN = { LEFT: 1, RIGHT: 2, UP: 4, DOWN: 8, JUMP: 16, ATTACK: 32, STRONG: 64, SHIELD: 128, POWER: 256 };
 const { LEFT, RIGHT, UP, DOWN, JUMP, ATTACK, STRONG, SHIELD } = BTN;
+// Rise is also available by pressing attack and smash together.
+export const SPECIAL = ATTACK | STRONG;
 
 export const ACT = {
   IDLE: 0,
@@ -81,11 +83,21 @@ function makeFighter(id, char, spawn, stocks = STOCKS) {
     af: 0, // frames in the current action
     move: -1, // index into MOVE_IDS while attacking
     charge: 0,
+    cooldown: 0,
+    ultimate: false,
+    empowered: false,
+    ultimateHit: false,
+    pickupFrame: -1,
+    boltFrames: 0,
+    boltX: 0,
+    boltY: 0,
+    boltDir: 1,
     hitMask: 0, // bit per fighter already hit by the current move
     lag: 0, // landing lag frames for ACT.LAND
     jumpsLeft: FIGHTERS[char].jumps,
     fastFall: false,
     airdodgeUsed: false,
+    recoveryUsed: false,
     dodgeDir: 0, // roll direction, or 1 when an air dodge is directional
     damage: 0,
     stocks,
@@ -102,6 +114,7 @@ function makeFighter(id, char, spawn, stocks = STOCKS) {
     buf: 0, // recently pressed buttons, not yet used
     bufT: 0,
     // read by the renderer for effects
+    powerHit: false,
     hitFrame: -1,
     lastKb: 0,
     blocked: false,
@@ -120,6 +133,7 @@ export function createState({ chars = [0, 1], stage = 0, stocks = STOCKS } = {})
     over: false,
     winner: -1,
     overFrame: -1,
+    orb: { active: false, next: 480, index: 0, x: 0, y: 0 },
     fighters: chars.map((c, i) => makeFighter(i, c, st.spawns[i], stocks)),
   };
 }
@@ -134,6 +148,8 @@ export function hash(state) {
     h = Math.imul(h ^ (v | 0), 0x01000193);
   };
   mix(state.frame);
+  mix(state.stage);
+  for (const value of Object.values(state.orb)) mix(value);
   mix(state.over ? 1 : 0);
   mix(state.winner);
   for (const f of state.fighters) {
@@ -187,7 +203,8 @@ export function intangible(f) {
 // active hitboxes of a fighter this frame, in world sub-pixels
 export function activeHitboxes(f) {
   if (f.action !== ACT.ATTACK || f.move < 0) return [];
-  const m = FIGHTERS[f.char].moves[MOVE_IDS[f.move]];
+  const m = f.empowered ? FIGHTERS[f.char].ultimate : FIGHTERS[f.char].moves[MOVE_IDS[f.move]];
+  if (!f.empowered && f.char === 0 && MOVE_IDS[f.move] === 'power') return []; // projectile is independent
   const out = [];
   for (const h of m.hits) {
     if (f.af >= h.f0 && f.af <= h.f1) out.push({ x: f.x + h.x * f.facing, y: f.y + h.y, r: h.r, h });
@@ -197,6 +214,8 @@ export function activeHitboxes(f) {
 
 function startMove(f, name) {
   f.action = ACT.ATTACK;
+  f.empowered = name === 'power' && f.ultimate;
+  if (f.empowered) f.ultimate = false;
   f.move = MOVE_IDS.indexOf(name);
   f.af = 0;
   f.charge = 0;
@@ -232,9 +251,76 @@ function airDrift(f, c) {
 
 /* ------------------------------------------------------------------ actions */
 
+function tryPower(f, dx) {
+  if (!pressed(f, BTN.POWER) || f.cooldown || (f.char === 2 && !f.grounded)) return false;
+  use(f, BTN.POWER | ATTACK | STRONG | UP);
+  if (dx) f.facing = dx;
+  f.cooldown = FIGHTERS[f.char].power.cooldown;
+  f.vx = 0;
+  startMove(f, 'power');
+  return true;
+}
+
+function updateUltimate(f, s) {
+  const t = f.af;
+  if (FIGHTERS[f.char].ultimate.beats.includes(t)) f.hitMask = 0;
+  // Hold an aerial cast at its launch height until recovery.
+  f.vx = f.vy = 0;
+  if (f.char === 1) {
+    const dash = t >= 19 && t < 26 ? 1 : t >= 32 && t < 39 ? -1 : t >= 48 && t < 50 ? 1 : 0;
+    f.vx = dash * f.facing * px(33);
+  }
+  if (f.char !== 3 || t < 16 || t >= 55) return;
+  const v = s.fighters[1-f.id];
+  if (!v || intangible(v) || v.hitlag || v.action === ACT.SHIELD || v.action === ACT.SHIELDSTUN) return;
+  const dx = f.x - v.x;
+  if (Math.abs(dx) < px(425) && Math.abs(f.y-v.y) < px(320)) {
+    v.kvx = clamp(idiv(dx,5),-px(16),px(16));
+    v.kdx = px(.6);
+  }
+}
+
+function updatePower(f, s) {
+  if (f.empowered) return updateUltimate(f,s);
+  if (f.char === 0 && f.af === 10) {
+    f.boltFrames = 48;
+    f.boltX = f.x + f.facing * px(65);
+    f.boltY = f.y + px(83);
+    f.boltDir = f.facing;
+  } else if (f.char === 1 && f.af >= 5 && f.af <= 16) {
+    f.vx = f.af === 16 ? 0 : f.facing * px(24);
+    f.vy = 0;
+  } else if (f.char === 3 && f.af < 22) {
+    const v = s.fighters[1 - f.id];
+    if (!v || intangible(v) || v.action === ACT.SHIELD || v.action === ACT.SHIELDSTUN || v.hitlag) return;
+    const dx = f.x - v.x;
+    if (Math.abs(dx) < px(310) && Math.abs(f.y - v.y) < px(175)) {
+      v.kvx = clamp(idiv(dx, 7), -px(12), px(12));
+      v.kdx = px(1);
+    }
+  }
+}
+
+function tryRecovery(f, dx) {
+  if ((f.held & SPECIAL) !== SPECIAL || !pressed(f, SPECIAL)) return false;
+  use(f, SPECIAL | JUMP | UP);
+  if (f.recoveryUsed) return false;
+  const move = FIGHTERS[f.char].recovery;
+  f.recoveryUsed = true;
+  f.grounded = false;
+  f.surf = -1;
+  f.fastFall = false;
+  if (dx) f.facing = dx;
+  f.vx = dx * move.vx;
+  f.vy = move.vy;
+  startMove(f, 'rise');
+  return true;
+}
+
 // what a fighter standing on the ground can start; true if it started something
 function groundOptions(f) {
   const dx = dirX(f);
+  if (tryPower(f, dx) || tryRecovery(f, dx)) return true;
   if (pressed(f, STRONG)) {
     use(f, STRONG | ATTACK);
     if (f.held & UP) startMove(f, 'usmash');
@@ -280,6 +366,7 @@ function groundOptions(f) {
 
 function airOptions(f, c) {
   const dx = dirX(f);
+  if (tryPower(f, dx) || tryRecovery(f, dx)) return true;
   if (pressed(f, ATTACK | STRONG)) {
     use(f, ATTACK | STRONG);
     if (f.held & UP) startMove(f, 'uair');
@@ -370,7 +457,7 @@ function update(f, s, st) {
       break;
 
     case ACT.ATTACK: {
-      const m = FIGHTERS[f.char].moves[MOVE_IDS[f.move]];
+      const m = f.empowered ? c.ultimate : c.moves[MOVE_IDS[f.move]];
       // smash attacks hold on their charge frame while the button stays down
       if (m.charge && f.af - 1 === m.charge && f.held & STRONG && f.charge < MAX_CHARGE) {
         f.af--;
@@ -381,6 +468,7 @@ function update(f, s, st) {
         airDrift(f, c);
         gravity(f, c);
       }
+      if (MOVE_IDS[f.move] === 'power') updatePower(f, s);
       if (m.cancel && f.af >= m.cancel && pressed(f, ATTACK) && !dirX(f) && !dirY(f)) {
         use(f, ATTACK);
         startMove(f, MOVE_IDS[f.move]);
@@ -535,6 +623,7 @@ function update(f, s, st) {
           invuln: RESPAWN_INVULN,
           jumpsLeft: c.jumps,
           airdodgeUsed: false,
+          recoveryUsed: false,
           fastFall: false,
           grounded: false,
           surf: -1,
@@ -577,6 +666,7 @@ function land(f, c, surf, top) {
   f.kvy = 0;
   f.jumpsLeft = c.jumps;
   f.airdodgeUsed = false;
+  f.recoveryUsed = false;
   f.fastFall = false;
   if (f.action === ACT.AIR) {
     f.action = ACT.LAND;
@@ -692,6 +782,7 @@ function tryLedge(f, s, st) {
         kvy: 0,
         jumpsLeft: c.jumps,
         airdodgeUsed: false,
+        recoveryUsed: false,
         fastFall: false,
       });
       return;
@@ -712,11 +803,15 @@ function hitsCapsule(f, cx, cy, r) {
   return dx * dx + dy * dy <= rr * rr;
 }
 
-function applyHit(s, a, v, h) {
+function applyHit(s, a, v, h, bolt = false, powered = false) {
+  v.powerHit = powered || bolt;
+  const facing = bolt ? a.boltDir : a.facing;
+  v.ultimateHit = !bolt && powered && a.empowered;
+  const setup = v.ultimateHit && h.f0 < FIGHTERS[a.char].ultimate.beats.at(-1);
   let dmg = h.dmg;
-  if (a.charge) dmg += idiv(dmg * a.charge * 2, MAX_CHARGE * 5);
-  const lag = 4 + idiv(dmg, 3);
-  a.hitlag = lag;
+  if (!bolt && a.charge) dmg += idiv(dmg * a.charge * 2, MAX_CHARGE * 5);
+  const lag = setup ? 2 : 4 + idiv(dmg, 3);
+  if (!bolt) a.hitlag = lag;
   v.hitlag = lag;
   v.hitFrame = s.frame;
 
@@ -724,7 +819,7 @@ function applyHit(s, a, v, h) {
     v.shield -= dmg * SUB;
     v.blocked = true;
     v.lastKb = 0;
-    v.vx = a.facing * idiv(dmg * SUB, 4);
+    v.vx = facing * idiv(dmg * SUB, 4);
     if (v.shield <= 0) breakShield(v);
     else {
       v.action = ACT.SHIELDSTUN;
@@ -737,12 +832,12 @@ function applyHit(s, a, v, h) {
   v.damage = Math.min(999, v.damage + dmg);
   const kb = h.bkb + idiv(h.kbg * v.damage, c.weight);
   const speed = idiv(kb * SUB, 5);
-  const ang = a.facing < 0 ? 180 - h.ang : h.ang;
+  const ang = facing < 0 ? 180 - h.ang : h.ang;
   v.kvx = idiv(speed * icos(ang), ONE);
   v.kvy = idiv(speed * isin(ang), ONE);
   v.kdx = Math.abs(idiv(KB_DECAY * icos(ang), ONE));
   v.kdy = Math.abs(idiv(KB_DECAY * isin(ang), ONE));
-  if (v.grounded && kb < KB_GROUNDED && v.kvy > 0) v.kvy = 0;
+  if (!v.ultimateHit && v.grounded && kb < KB_GROUNDED && v.kvy > 0) v.kvy = 0;
   if (v.grounded && v.kvy > 0) {
     v.grounded = false;
     v.surf = -1;
@@ -752,7 +847,7 @@ function applyHit(s, a, v, h) {
     vx: 0,
     vy: 0,
     fastFall: false,
-    hitstun: idiv(kb * 2, 5),
+    hitstun: setup ? 18 : idiv(kb * 2, 5),
     action: ACT.HITSTUN,
     af: 0,
     move: -1,
@@ -765,19 +860,28 @@ function applyHit(s, a, v, h) {
 function resolveHits(s) {
   const found = [];
   for (const a of s.fighters) {
+    if (a.boltFrames) {
+      const h = FIGHTERS[0].moves.power.hits[0];
+      const v = s.fighters[1 - a.id];
+      if (v && !intangible(v) && hitsCapsule(v,a.boltX,a.boltY,h.r)) {
+        found.push([a,v,h,true]);
+        a.boltFrames = 0;
+        continue;
+      }
+    }
     if (a.action !== ACT.ATTACK || a.hitlag > 0) continue;
     const boxes = activeHitboxes(a);
     if (!boxes.length) continue;
     for (const v of s.fighters) {
       if (v === a || a.hitMask & (1 << v.id) || intangible(v)) continue;
       const b = boxes.find((b) => hitsCapsule(v, b.x, b.y, b.r));
-      if (b) found.push([a, v, b.h]);
+      if (b) found.push([a, v, b.h, false, MOVE_IDS[a.move] === 'power']);
     }
   }
   // all hits this frame are found first, then applied, so trades work and order is fixed
-  for (const [a, v, h] of found) {
-    a.hitMask |= 1 << v.id;
-    applyHit(s, a, v, h);
+  for (const [a, v, h, bolt, powered] of found) {
+    if (!bolt) a.hitMask |= 1 << v.id;
+    applyHit(s, a, v, h, bolt, powered);
   }
 }
 
@@ -804,6 +908,12 @@ function checkBlast(s, f, st) {
     af: 0,
     move: -1,
     respawnT: RESPAWN_DELAY,
+    boltFrames: 0,
+    cooldown: 0,
+    ultimate: false,
+    empowered: false,
+    ultimateHit: false,
+    pickupFrame: -1,
     koFrame: s.frame,
     koX: clamp(f.x, b.left, b.right),
     koY: clamp(f.y, b.bottom, b.top),
@@ -822,6 +932,36 @@ function pushApart(s) {
   b.x += dir * px(1.5);
 }
 
+// Cycle through the floor and each terrace. Resolve simultaneous touches by
+// distance, then alternate priority so the same seat does not win every tie.
+function updateOrb(s, st) {
+  const orb = s.orb;
+  if (!orb.active) {
+    if (s.frame < orb.next) return;
+    const surface = orb.index % (st.platforms.length + 1);
+    const deck = surface ? st.platforms[surface-1] : st.main;
+    orb.x = idiv(deck.left + deck.right, 2);
+    orb.y = deck.top + px(84);
+    orb.active = true;
+  }
+  let nearest = null, best = Infinity;
+  for (const f of s.fighters) {
+    if (f.ultimate || intangible(f) || !hitsCapsule(f, orb.x, orb.y, px(19))) continue;
+    const distance = (f.x-orb.x)**2 + (f.y+idiv(heightOf(f),2)-orb.y)**2;
+    if (distance < best || (distance === best && f.id === orb.index % 2)) {
+      nearest = f;
+      best = distance;
+    }
+  }
+  if (!nearest) return;
+  nearest.ultimate = true;
+  nearest.cooldown = 0;
+  nearest.pickupFrame = s.frame;
+  orb.active = false;
+  orb.index++;
+  orb.next = s.frame + 900;
+}
+
 // advance the game one frame; inputs[i] is player i's button bits this frame
 export function step(s, inputs) {
   s.frame++;
@@ -831,6 +971,11 @@ export function step(s, inputs) {
   for (const f of s.fighters) readInput(f, inputs[f.id] | 0);
 
   for (const f of s.fighters) {
+    if (f.cooldown > 0) f.cooldown--;
+    if (f.boltFrames) {
+      f.boltFrames--;
+      f.boltX += px(17) * f.boltDir;
+    }
     if (f.hitlag > 0) {
       f.hitlag--;
       continue;
@@ -846,6 +991,7 @@ export function step(s, inputs) {
 
   resolveHits(s);
   for (const f of s.fighters) checkBlast(s, f, st);
+  updateOrb(s, st);
   pushApart(s);
 
   const alive = s.fighters.filter((f) => f.stocks > 0);

@@ -242,3 +242,20 @@ test('a match can start with any number of stocks (training uses 99)', () => {
   assert.equal(s.fighters[0].stocks, 98);
   assert.equal(s.over, false);
 });
+
+test('Rise works once in the air and refreshes on landing for the whole roster', () => {
+  for (const char of FIGHTERS.keys()) {
+    const state = createState({ chars: [char, 0], stage: 2 });
+    const f = state.fighters[0];
+    const rise = BTN.ATTACK | BTN.STRONG;
+    step(state, [rise, 0]);
+    assert.equal(f.action, ACT.ATTACK);
+    assert.ok(f.recoveryUsed && f.vy > 0);
+    for (let i = 0; i < 38; i++) step(state, [0, 0]);
+    assert.equal(f.action, ACT.AIR);
+    step(state, [rise, 0]);
+    assert.equal(f.action, ACT.AIR);
+    for (let i = 0; i < 100 && !f.grounded; i++) step(state, [0, 0]);
+    assert.ok(f.grounded && !f.recoveryUsed);
+  }
+});

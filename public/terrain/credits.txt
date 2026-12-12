@@ -1,0 +1,9 @@
+Poly Haven materials / CC0 1.0 / https://polyhaven.com/license
+1K JPEG diffuse, OpenGL normal and roughness maps.
+
+Rock Face 03 — Dario Barresi, Rico Cilliers https://polyhaven.com/a/rock_face_03
+Rusty Metal 02 — Rob Tuytel https://polyhaven.com/a/rusty_metal_02
+Metal Plate 02 — Rob Tuytel https://polyhaven.com/a/metal_plate_02
+Mossy Sandstone — Dimitrios Savva https://polyhaven.com/a/mossy_sandstone
+Snow 02 — Rob Tuytel https://polyhaven.com/a/snow_02
+Large Sandstone Blocks — Rob Tuytel https://polyhaven.com/a/large_sandstone_blocks

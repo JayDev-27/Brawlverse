@@ -1,6 +1,6 @@
-// Compact binary messages for the netcode. An input packet for 8 frames is 22 bytes.
+// Compact binary messages for the netcode. An input packet for 8 frames is 32 bytes.
 //
-// INPUT: u8 type, u8 player, u32 start, u32 ack, u32 frame, i8 adv, u8 n, n × u8 bits
+// INPUT: u8 type, u8 player, u32 start, u32 ack, u32 frame, i8 adv, u8 n, n × u16 bits
 // HASH:  u8 type, u32 frame, u32 hash
 
 export const MSG = { INPUT: 1, HASH: 2 };
@@ -8,7 +8,7 @@ export const MSG = { INPUT: 1, HASH: 2 };
 export function encode(m) {
   if (m.type === MSG.INPUT) {
     const n = m.bits.length;
-    const b = new Uint8Array(16 + n);
+    const b = new Uint8Array(16 + 2*n);
     const v = new DataView(b.buffer);
     v.setUint8(0, MSG.INPUT);
     v.setUint8(1, m.player);
@@ -17,7 +17,7 @@ export function encode(m) {
     v.setUint32(10, m.frame, true);
     v.setInt8(14, Math.max(-128, Math.min(127, m.adv | 0)));
     v.setUint8(15, n);
-    b.set(m.bits, 16);
+    m.bits.forEach((bits,i) => v.setUint16(16 + 2*i, bits, true));
     return b;
   }
   if (m.type === MSG.HASH) {
@@ -40,7 +40,7 @@ export function decode(bytes) {
   if (type === MSG.INPUT) {
     if (b.length < 16) return null;
     const n = v.getUint8(15);
-    if (b.length !== 16 + n) return null;
+    if (b.length !== 16 + 2*n) return null;
     const player = v.getUint8(1);
     if (player > 7) return null;
     return {
@@ -50,7 +50,7 @@ export function decode(bytes) {
       ack: v.getInt32(6, true),
       frame: v.getUint32(10, true),
       adv: v.getInt8(14),
-      bits: Array.from(b.subarray(16, 16 + n)),
+      bits: Array.from({length:n}, (_,i) => v.getUint16(16 + 2*i, true)),
     };
   }
   if (type === MSG.HASH) {

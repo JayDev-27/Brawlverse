@@ -6,8 +6,18 @@ const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no 0/O or 1/I/L lookalike
 export const ROOM_CODE = /^[A-HJ-NP-Z2-9]{5}$/;
 
 export function newRoomCode() {
-  const r = crypto.getRandomValues(new Uint8Array(5));
-  return [...r].map((b) => ALPHABET[b & 31]).join('');
+  // Discard the incomplete final range so all 31 symbols are equally likely.
+  const limit = 256 - (256 % ALPHABET.length);
+  const bytes = new Uint8Array(8);
+  let code = '';
+  while (code.length < 5) {
+    crypto.getRandomValues(bytes);
+    for (const b of bytes) {
+      if (b < limit) code += ALPHABET[b % ALPHABET.length];
+      if (code.length === 5) break;
+    }
+  }
+  return code;
 }
 
 const ICE = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
