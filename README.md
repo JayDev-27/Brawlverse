@@ -1,6 +1,11 @@
 <div align="center">
 
+<a href="https://brawlverse.vercel.app"><img src="assets/logo.svg" width="88" alt="Brawlverse logo" /></a>
+
 # Brawlverse
+
+[![CI](https://github.com/JayDev-27/Brawlverse/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/JayDev-27/Brawlverse/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/JayDev-27/Brawlverse/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/JayDev-27/Brawlverse/actions/workflows/codeql.yml)
 
 **Pick a fighter, grab the gold orb and launch your rival off the stage.**
 
@@ -82,7 +87,7 @@ Press Escape to pause local matches, adjust the music or remap controls. Online 
 
 ## Code quality
 
-Run `npm run quality` from the repository root after installing both dependency sets. The same checks run on pull requests and pushes to main. CodeQL runs separately.
+Run `npm run quality` from the repository root after installing both dependency sets. CI and CodeQL are configured for every push and for opened, reopened or updated pull requests. You can also start either workflow from the Actions tab. The CI job summary includes bundle sizes.
 
 | Command | What it checks |
 | --- | --- |
