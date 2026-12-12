@@ -1,5 +1,5 @@
 """Blender background build. Run from the project root with --python tools/forge_roster.py."""
-import bpy, math, os
+import bpy, os
 from mathutils import Vector
 from math import pi, cos, sin
 
