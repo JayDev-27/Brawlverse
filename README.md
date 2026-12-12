@@ -111,6 +111,10 @@ The simulation runs at **60 Hz**. Display frame rate varies with the GPU, resolu
 
 To repeat that test, run `HEADED=1 ROUNDS=2 FIGHTERS=3210 node tools/endurance.cjs` with the dev server running. Use the default three rounds for a longer session.
 
+## Deployment
+
+The Vercel project `brawlverse` tracks `JayDev-27/Brawlverse` on GitHub. Pushes to `main` trigger a production build for [the landing page](https://brawlverse.vercel.app/) and [the game](https://brawlverse.vercel.app/play/). Vercel builds the Vite project from the repository root. The multiplayer room service runs separately on Cloudflare Workers.
+
 ## Architecture
 
 | System | Entry point |
